@@ -135,6 +135,7 @@ const periodSub = computed(() =>
 }
 
 .brand {
+  grid-column: 1;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -181,6 +182,7 @@ const periodSub = computed(() =>
 }
 
 .nav {
+  grid-column: 2;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -256,6 +258,7 @@ const periodSub = computed(() =>
 }
 
 .actions {
+  grid-column: 3;
   display: flex;
   align-items: center;
   justify-content: flex-end;
