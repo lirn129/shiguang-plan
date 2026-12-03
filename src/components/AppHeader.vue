@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Database,
+  ListTodo,
+  LockKeyhole,
   Moon,
-  Plus,
+  PencilLine,
+  Search,
   Settings2,
   Sun,
 } from '@lucide/vue'
@@ -14,16 +19,60 @@ import {
   goHome,
   goToday,
   navigate,
-  newEventForDate,
+  openDataTransfer,
+  openDayNote,
+  openDayTodo,
+  openPasswordSettings,
+  openSearch,
   openStatusManager,
+  openThemeSettings,
   setView,
   state,
-  toggleTheme,
 } from '../store/plan'
 
 const isHome = computed(() => state.view === 'home')
 const isMonth = computed(() => state.view === 'month')
 const viewIndex = computed(() => ['home', 'year', 'month'].indexOf(state.view))
+
+const addMenuOpen = ref(false)
+const addGroupRef = ref<HTMLElement | null>(null)
+
+function closeAddMenu(): void {
+  addMenuOpen.value = false
+}
+
+function toggleAddMenu(): void {
+  addMenuOpen.value = !addMenuOpen.value
+}
+
+function createTodo(): void {
+  closeAddMenu()
+  openDayTodo(state.selectedDate ?? todayKey())
+}
+
+function createNote(): void {
+  closeAddMenu()
+  openDayNote(state.selectedDate ?? todayKey())
+}
+
+function handleDocumentClick(event: MouseEvent): void {
+  if (!addMenuOpen.value) return
+  if (!addGroupRef.value?.contains(event.target as Node)) closeAddMenu()
+}
+
+function handleKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') closeAddMenu()
+}
+
+onMounted(() => {
+  document.addEventListener('click', handleDocumentClick)
+  document.addEventListener('keydown', handleKeydown)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('click', handleDocumentClick)
+  document.removeEventListener('keydown', handleKeydown)
+})
 const periodMain = computed(() => (isMonth.value ? state.month : state.year))
 const periodUnit = computed(() => (isMonth.value ? '月' : '年'))
 const periodSub = computed(() =>
@@ -39,7 +88,7 @@ const periodSub = computed(() =>
       </div>
       <div class="brand-text">
         <h1>时光计划</h1>
-        <p>PLAN · 日程与纪念日</p>
+        <p>PLAN · 记事与待办</p>
       </div>
     </button>
 
@@ -97,25 +146,67 @@ const periodSub = computed(() =>
         </button>
       </div>
 
-      <button
-        class="icon-btn theme-btn"
-        :title="state.theme === 'dark' ? '切换到浅色' : '切换到深色'"
-        @click="toggleTheme"
-      >
+      <button class="icon-btn" title="搜索（Ctrl K）" @click="openSearch">
+        <Search :size="18" :stroke-width="1.9" />
+      </button>
+
+      <button class="icon-btn theme-btn" title="主题与外观" @click="openThemeSettings">
         <Transition name="icon-swap" mode="out-in">
           <Moon v-if="state.theme === 'light'" key="moon" :size="18" :stroke-width="1.9" />
           <Sun v-else key="sun" :size="18" :stroke-width="1.9" />
         </Transition>
+        <span class="theme-dot" aria-hidden="true"></span>
       </button>
 
       <button class="icon-btn" title="状态与颜色" @click="openStatusManager">
         <Settings2 :size="18" :stroke-width="1.9" />
       </button>
 
-      <button class="primary-btn add-btn" @click="newEventForDate(todayKey())">
-        <Plus :size="17" :stroke-width="2.4" />
-        <span class="add-text">新建日程</span>
+      <button class="icon-btn" title="数据导入导出" @click="openDataTransfer">
+        <Database :size="18" :stroke-width="1.9" />
       </button>
+
+      <button
+        class="icon-btn"
+        :class="{ 'lock-enabled': state.lock.enabled }"
+        title="启动密码"
+        @click="openPasswordSettings"
+      >
+        <LockKeyhole :size="18" :stroke-width="1.9" />
+      </button>
+
+      <div ref="addGroupRef" class="add-group">
+        <button class="primary-btn add-btn" @click="createTodo">
+          <ListTodo :size="17" :stroke-width="2.1" />
+          <span class="add-text">新建待办</span>
+        </button>
+        <button class="add-caret" title="更多新建方式" @click.stop="toggleAddMenu">
+          <ChevronDown :size="14" :stroke-width="2.4" />
+        </button>
+
+        <Transition name="menu">
+          <div v-if="addMenuOpen" class="add-menu">
+            <button class="add-menu-item" @click="createTodo">
+              <span class="add-menu-icon">
+                <ListTodo :size="16" :stroke-width="1.9" />
+              </span>
+              <span class="add-menu-text">
+                <b>新建待办</b>
+                <small>安排今天要做的事</small>
+              </span>
+            </button>
+            <button class="add-menu-item" @click="createNote">
+              <span class="add-menu-icon note">
+                <PencilLine :size="16" :stroke-width="1.9" />
+              </span>
+              <span class="add-menu-text">
+                <b>新增记事</b>
+                <small>写下当天的心情</small>
+              </span>
+            </button>
+          </div>
+        </Transition>
+      </div>
     </div>
   </header>
 </template>
@@ -174,7 +265,7 @@ const periodSub = computed(() =>
 
 .brand-text p {
   margin: 0;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.16em;
   color: var(--text-3);
@@ -226,7 +317,7 @@ const periodSub = computed(() =>
 .period-sub {
   display: block;
   margin-top: 2px;
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   color: var(--text-3);
   white-space: nowrap;
@@ -303,8 +394,24 @@ const periodSub = computed(() =>
   color: var(--text);
 }
 
+.theme-btn {
+  position: relative;
+}
+
 .theme-btn :deep(svg) {
   transition: transform 0.4s var(--ease-out);
+}
+
+.theme-dot {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow: 0 0 0 2px var(--surface-solid);
+  transition: background 0.3s var(--ease-soft);
 }
 
 .icon-swap-enter-active,
@@ -322,8 +429,133 @@ const periodSub = computed(() =>
   transform: rotate(70deg) scale(0.6);
 }
 
+.lock-enabled {
+  color: var(--accent-text);
+}
+
 .add-text {
   white-space: nowrap;
+}
+
+.add-group {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  height: 40px;
+  flex: none;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow: 0 10px 24px -12px var(--accent);
+  transition: transform 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out),
+    filter 0.2s var(--ease-soft);
+}
+
+.add-group:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 16px 30px -14px var(--accent);
+  filter: saturate(1.08);
+}
+
+.add-group .add-btn {
+  height: 40px;
+  padding: 0 12px 0 17px;
+  border-radius: 12px 0 0 12px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.add-group .add-btn:hover {
+  transform: none;
+  box-shadow: none;
+  filter: none;
+}
+
+.add-caret {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  flex: none;
+  color: #fff;
+  border-left: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 0 12px 12px 0;
+  transition: background-color 0.18s var(--ease-soft);
+}
+
+.add-caret:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.add-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: 218px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-solid);
+  box-shadow: var(--shadow-pop);
+  transform-origin: top right;
+}
+
+.add-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: 10px;
+  text-align: left;
+  transition: background-color 0.16s var(--ease-soft);
+}
+
+.add-menu-item:hover {
+  background: var(--surface-2);
+}
+
+.add-menu-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 9px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.add-menu-icon.note {
+  color: var(--rose);
+  background: var(--rose-soft);
+}
+
+.add-menu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.add-menu-text b {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.add-menu-text small {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.menu-enter-active,
+.menu-leave-active {
+  transition: opacity 0.18s var(--ease-soft), transform 0.2s var(--ease-out);
+}
+
+.menu-enter-from,
+.menu-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
 }
 
 @media (max-width: 1180px) {
@@ -345,7 +577,7 @@ const periodSub = computed(() =>
     display: none;
   }
 
-  .add-btn {
+  .add-group .add-btn {
     width: 40px;
     padding: 0;
   }

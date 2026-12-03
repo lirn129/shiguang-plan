@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Heart, PencilLine, Plus } from '@lucide/vue'
+import { Check, PencilLine, Plus } from '@lucide/vue'
 import {
   monthGrid,
   monthOf,
@@ -9,52 +9,36 @@ import {
   yearOf,
   type DayCell,
 } from '../lib/date'
-import { buildOccurrenceMap, type Occurrence } from '../lib/occurrence'
-import {
-  editEvent,
-  eventColor,
-  newEventForDate,
-  selectDate,
-  state,
-} from '../store/plan'
+import type { Todo } from '../types'
+import { openDayNote, openDayTodo, state, todoColor, todosFor } from '../store/plan'
 
 interface DayView extends DayCell {
-  occs: Occurrence[]
-  anniversary: boolean
+  todos: Todo[]
   note: boolean
 }
 
 const today = todayKey()
-const occurrenceMap = computed(() => buildOccurrenceMap(state.events, state.year))
 
 const cells = computed<DayView[]>(() =>
-  monthGrid(state.year, state.month).map((cell) => {
-    const occs = occurrenceMap.value.get(cell.key) ?? []
-    return {
-      ...cell,
-      occs,
-      anniversary: occs.some((item) => item.anniversary),
-      note: Boolean(state.notes[cell.key]?.trim()),
-    }
-  }),
+  monthGrid(state.year, state.month).map((cell) => ({
+    ...cell,
+    todos: todosFor(cell.key),
+    note: Boolean(state.notes[cell.key]?.trim()),
+  })),
 )
 
-const monthOccurrences = computed(() =>
-  cells.value
-    .filter((cell) => cell.inMonth)
-    .reduce((total, cell) => total + cell.occs.length, 0),
-)
+const monthTodos = computed(() => cells.value.reduce((total, cell) => total + cell.todos.length, 0))
 
 function cellTitle(cell: DayView): string {
   const date = `${yearOf(cell.key)}年${monthOf(cell.key)}月${cell.day}日`
   const parts = [date]
-  if (cell.occs.length) parts.push(`${cell.occs.length} 项安排`)
+  if (cell.todos.length) parts.push(`${cell.todos.length} 项待办`)
   if (cell.note) parts.push('有记事')
   return parts.join(' · ')
 }
 
-function visibleChips(cell: DayView): Occurrence[] {
-  return cell.occs.slice(0, 3)
+function visibleTodos(cell: DayView): Todo[] {
+  return cell.todos.slice(0, 3)
 }
 </script>
 
@@ -69,7 +53,7 @@ function visibleChips(cell: DayView): Occurrence[] {
       >
         {{ weekday }}
       </span>
-      <span class="summary">{{ monthOccurrences }} 项安排</span>
+      <span class="summary">{{ monthTodos }} 项待办</span>
     </div>
 
     <div class="month-grid">
@@ -86,61 +70,51 @@ function visibleChips(cell: DayView): Occurrence[] {
         role="button"
         tabindex="0"
         :title="cellTitle(cell)"
-        @click="selectDate(cell.key)"
-        @keydown.enter.prevent="selectDate(cell.key)"
-        @keydown.space.prevent="selectDate(cell.key)"
+        @click="openDayTodo(cell.key)"
+        @keydown.enter.prevent="openDayTodo(cell.key)"
+        @keydown.space.prevent="openDayTodo(cell.key)"
       >
         <div class="cell-head">
           <span class="date-num">{{ cell.day }}</span>
           <span v-if="cell.key === today" class="today-chip">今天</span>
-          <Heart
-            v-if="cell.inMonth && cell.anniversary"
-            class="anniv-mark"
-            :size="11"
-            fill="currentColor"
-            :stroke-width="0"
-          />
-          <PencilLine
+          <button
             v-if="cell.inMonth && cell.note"
             class="note-mark"
-            :size="10"
-            :stroke-width="1.9"
-          />
+            title="打开当日记事"
+            @click.stop="openDayNote(cell.key)"
+          >
+            <PencilLine :size="11" :stroke-width="1.9" />
+          </button>
           <button
             class="quick-add"
-            title="添加日程"
-            @click.stop="newEventForDate(cell.key)"
+            title="添加待办"
+            @click.stop="openDayTodo(cell.key)"
           >
             <Plus :size="13" :stroke-width="2.4" />
           </button>
         </div>
 
-        <div v-if="cell.occs.length" class="chips">
+        <div v-if="cell.todos.length" class="chips">
           <button
-            v-for="(occ, chipIndex) in visibleChips(cell)"
-            :key="`${occ.event.id}-${chipIndex}`"
+            v-for="todo in visibleTodos(cell)"
+            :key="todo.id"
             class="chip"
-            :class="{ anniversary: occ.anniversary }"
-            :style="{ '--chip': eventColor(occ.event) }"
-            @click.stop="editEvent(occ.event)"
+            :class="{ done: todo.done }"
+            :style="{ '--chip': todoColor(todo.statusId) }"
+            @click.stop="openDayTodo(cell.key)"
           >
             <span class="chip-bar"></span>
-            <Heart
-              v-if="occ.anniversary"
-              class="chip-heart"
-              :size="10"
-              fill="currentColor"
-              :stroke-width="0"
-            />
-            <span class="chip-title">{{ occ.event.title }}</span>
-            <span v-if="!occ.isStart" class="chip-cont">···</span>
+            <span class="chip-check" :class="{ checked: todo.done }">
+              <Check v-if="todo.done" :size="8" :stroke-width="3" />
+            </span>
+            <span class="chip-title">{{ todo.title }}</span>
           </button>
-          <span v-if="cell.occs.length > 3" class="chip-more">
-            +{{ cell.occs.length - 3 }} 项
+          <span v-if="cell.todos.length > 3" class="chip-more">
+            +{{ cell.todos.length - 3 }} 项
           </span>
         </div>
 
-        <span v-else class="empty-hint">空闲</span>
+        <span v-else-if="!cell.note" class="empty-hint">空闲</span>
       </div>
     </div>
   </section>
@@ -172,7 +146,7 @@ function visibleChips(cell: DayView): Occurrence[] {
 
 .weekday {
   padding-left: 10px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.08em;
   color: var(--text-3);
@@ -189,7 +163,7 @@ function visibleChips(cell: DayView): Occurrence[] {
   transform: translateY(-50%);
   padding: 2px 9px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-3);
   background: var(--surface-2);
@@ -286,21 +260,27 @@ function visibleChips(cell: DayView): Occurrence[] {
 .today-chip {
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
   color: var(--accent-text);
   background: var(--accent-soft);
 }
 
-.anniv-mark {
-  color: var(--rose);
-  opacity: 0.85;
+.note-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 6px;
+  color: var(--text-3);
+  transition: color 0.18s var(--ease-soft), background-color 0.18s var(--ease-soft);
 }
 
-.note-mark {
-  color: var(--text-3);
-  opacity: 0.8;
+.note-mark:hover {
+  color: var(--accent-text);
+  background: var(--accent-soft);
 }
 
 .quick-add {
@@ -347,7 +327,7 @@ function visibleChips(cell: DayView): Occurrence[] {
   border-radius: 7px;
   background: color-mix(in srgb, var(--chip) 13%, transparent);
   color: var(--text);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
   text-align: left;
   overflow: hidden;
@@ -360,10 +340,6 @@ function visibleChips(cell: DayView): Occurrence[] {
   transform: translateX(1px);
 }
 
-.chip.anniversary {
-  background: var(--rose-soft);
-}
-
 .chip-bar {
   position: absolute;
   left: 3px;
@@ -374,9 +350,20 @@ function visibleChips(cell: DayView): Occurrence[] {
   background: var(--chip);
 }
 
-.chip-heart {
+.chip-check {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
   flex: none;
-  color: var(--rose);
+  border-radius: 4px;
+  border: 1.3px solid color-mix(in srgb, var(--chip) 55%, var(--border));
+  color: #fff;
+}
+
+.chip-check.checked {
+  border-color: transparent;
+  background: var(--chip);
 }
 
 .chip-title {
@@ -388,23 +375,21 @@ function visibleChips(cell: DayView): Occurrence[] {
   font-weight: 500;
 }
 
-.chip-cont {
-  flex: none;
-  font-size: 8px;
-  letter-spacing: -0.05em;
+.chip.done .chip-title {
   color: var(--text-3);
+  text-decoration: line-through;
 }
 
 .chip-more {
   padding-left: 8px;
-  font-size: 9.5px;
+  font-size: 11px;
   color: var(--text-3);
 }
 
 .empty-hint {
   margin-top: 6px;
   padding-left: 3px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-3);
   opacity: 0;
   transition: opacity 0.2s var(--ease-soft);
@@ -445,7 +430,7 @@ function visibleChips(cell: DayView): Occurrence[] {
   }
 
   .chip {
-    font-size: 10px;
+    font-size: 11px;
     padding-left: 9px;
   }
 

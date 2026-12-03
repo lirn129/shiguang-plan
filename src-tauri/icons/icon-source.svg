@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="128" y1="96" x2="896" y2="944" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6366f1" />
+      <stop offset="0.52" stop-color="#7c5cf5" />
+      <stop offset="1" stop-color="#a855f7" />
+    </linearGradient>
+    <linearGradient id="page" x1="260" y1="240" x2="776" y2="828" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffffff" />
+      <stop offset="1" stop-color="#f3f0ff" />
+    </linearGradient>
+    <linearGradient id="check" x1="390" y1="440" x2="650" y2="630" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4f46e5" />
+      <stop offset="1" stop-color="#9333ea" />
+    </linearGradient>
+    <filter id="pageShadow" x="180" y="180" width="680" height="720" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="22" stdDeviation="34" flood-color="#2a1a6b" flood-opacity="0.28" />
+    </filter>
+    <clipPath id="tile">
+      <rect x="60" y="60" width="904" height="904" rx="224" />
+    </clipPath>
+  </defs>
+
+  <rect x="60" y="60" width="904" height="904" rx="224" fill="url(#bg)" />
+  <g clip-path="url(#tile)">
+    <circle cx="214" cy="176" r="280" fill="#ffffff" opacity="0.07" />
+    <circle cx="856" cy="884" r="310" fill="#e9d5ff" opacity="0.12" />
+  </g>
+
+  <path
+    d="M300 244H656L776 364V780Q776 820 736 820H300Q260 820 260 780V284Q260 244 300 244Z"
+    fill="url(#page)"
+    filter="url(#pageShadow)"
+  />
+  <path d="M656 244L776 364H696Q656 364 656 324Z" fill="#ddd6fe" />
+
+  <path
+    d="M382 524L474 616L650 428"
+    fill="none"
+    stroke="url(#check)"
+    stroke-width="82"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <rect x="348" y="712" width="340" height="34" rx="17" fill="#e4e0f5" />
+  <rect x="348" y="762" width="240" height="34" rx="17" fill="#ece9fa" />
+</svg>

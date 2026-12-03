@@ -1,48 +1,99 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { CalendarPlus, Heart, PencilLine, Plus, Trash2, X } from '@lucide/vue'
+import { Check, ListTodo, PencilLine, Plus, Trash2, X } from '@lucide/vue'
+import { dayOf, diffDays, monthOf, todayKey, weekdayCn, yearOf } from '../lib/date'
+import type { Todo } from '../types'
 import {
-  dayOf,
-  diffDays,
-  monthOf,
-  todayKey,
-  weekdayCn,
-  yearOf,
-} from '../lib/date'
-import { buildOccurrenceMap } from '../lib/occurrence'
-import type { PlanEvent } from '../types'
-import {
+  addTodo,
   closeDayPanel,
-  editEvent,
-  eventColor,
-  newEventForDate,
-  removeEvent,
-  requestConfirm,
+  removeTodo,
   saveDailyNote,
+  setTodoDone,
+  setTodoStatus,
   state,
   statusById,
+  todoColor,
+  todosFor,
 } from '../store/plan'
 
 const selected = computed(() => state.selectedDate)
+const todos = computed(() => (selected.value ? todosFor(selected.value) : []))
+const remainingCount = computed(() => todos.value.filter((todo) => !todo.done).length)
+const hasNote = computed(() => Boolean(selected.value && state.notes[selected.value]?.trim()))
 
-const occurrences = computed(() => {
-  if (!selected.value) return []
-  return buildOccurrenceMap(state.events, yearOf(selected.value)).get(selected.value) ?? []
-})
-
-const anniversaryCount = computed(
-  () => occurrences.value.filter((occurrence) => occurrence.anniversary).length,
+const activeTab = ref<'todos' | 'note'>('todos')
+const newTodoTitle = ref('')
+const newTodoStatusId = ref<number | null>(state.statuses[0]?.id ?? null)
+const statusTouched = ref(false)
+const todoInput = ref<HTMLInputElement | null>(null)
+const newTodoColor = computed(
+  () => statusById(newTodoStatusId.value)?.color ?? 'var(--text-3)',
 )
 
-const activeTab = ref<'events' | 'note'>('events')
+watch(
+  () => state.statuses,
+  (statuses) => {
+    if (
+      newTodoStatusId.value !== null &&
+      !statuses.some((status) => status.id === newTodoStatusId.value)
+    ) {
+      newTodoStatusId.value = statuses[0]?.id ?? null
+      return
+    }
+    if (!statusTouched.value && newTodoStatusId.value === null && statuses.length) {
+      newTodoStatusId.value = statuses[0].id
+    }
+  },
+  { deep: true },
+)
+
+function statusValue(event: Event): number | null {
+  const value = (event.target as HTMLSelectElement).value
+  return value ? Number(value) : null
+}
+
+async function addTodoItem(): Promise<void> {
+  if (!selected.value) return
+  const title = newTodoTitle.value.trim()
+  if (!title) {
+    todoInput.value?.focus()
+    return
+  }
+  const created = await addTodo(selected.value, title, newTodoStatusId.value)
+  if (created) {
+    newTodoTitle.value = ''
+    todoInput.value?.focus()
+  }
+}
+
+function toggleTodo(todo: Todo): void {
+  void setTodoDone(todo.id, !todo.done)
+}
+
+function changeTodoStatus(todo: Todo, event: Event): void {
+  void setTodoStatus(todo.id, statusValue(event))
+}
+
+function deleteTodoItem(todo: Todo): void {
+  void removeTodo(todo.id)
+}
+
+const relative = computed(() => {
+  if (!selected.value) return ''
+  const gap = diffDays(todayKey(), selected.value)
+  if (gap === 0) return '今天'
+  if (gap === 1) return '明天'
+  if (gap === -1) return '昨天'
+  if (gap > 1) return `还有 ${gap} 天`
+  return `已过去 ${-gap} 天`
+})
+
 const noteText = ref('')
 const noteStatus = ref('自动保存')
 const noteArea = ref<HTMLTextAreaElement | null>(null)
 let noteDate = ''
 let saveTimer: number | undefined
 let noteDirty = false
-
-const hasNote = computed(() => Boolean(selected.value && state.notes[selected.value]?.trim()))
 
 function noteTime(): string {
   return new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
@@ -88,6 +139,7 @@ watch(
   selected,
   (key, previous) => {
     if (previous) flushNote()
+    newTodoTitle.value = ''
     if (!key) {
       noteDate = ''
       noteText.value = ''
@@ -102,51 +154,27 @@ watch(
 )
 
 watch(
-  () => state.pendingNoteDate,
-  (key) => {
-    if (key && key === state.selectedDate) {
-      activeTab.value = 'note'
-      state.pendingNoteDate = null
-    }
+  () => state.pendingDayTab,
+  (tab) => {
+    if (!tab) return
+    activeTab.value = tab
+    state.pendingDayTab = null
+    void nextTick(() => {
+      if (tab === 'note') noteArea.value?.focus()
+      else todoInput.value?.focus()
+    })
   },
   { immediate: true },
 )
 
 watch(activeTab, (tab) => {
-  if (tab === 'note') {
-    void nextTick(() => noteArea.value?.focus())
-  }
+  void nextTick(() => {
+    if (tab === 'note') noteArea.value?.focus()
+    else todoInput.value?.focus()
+  })
 })
 
 onBeforeUnmount(flushNote)
-
-const relative = computed(() => {
-  if (!selected.value) return ''
-  const gap = diffDays(todayKey(), selected.value)
-  if (gap === 0) return '今天'
-  if (gap === 1) return '明天'
-  if (gap === -1) return '昨天'
-  if (gap > 1) return `还有 ${gap} 天`
-  return `已过去 ${-gap} 天`
-})
-
-function rangeLabel(event: PlanEvent): string {
-  if (!event.endDate || event.endDate === event.date) return ''
-  const start = `${monthOf(event.date)}月${dayOf(event.date)}日`
-  const end = `${monthOf(event.endDate)}月${dayOf(event.endDate)}日`
-  return `${start} — ${end}`
-}
-
-function askDelete(event: PlanEvent): void {
-  requestConfirm(
-    {
-      title: '删除日程？',
-      message: `「${event.title}」删除后将无法恢复。`,
-      confirmText: '删除',
-    },
-    () => void removeEvent(event.id),
-  )
-}
 </script>
 
 <template>
@@ -165,9 +193,6 @@ function askDelete(event: PlanEvent): void {
             </span>
           </div>
           <div class="head-actions">
-            <button class="icon-btn" title="添加日程" @click="newEventForDate(selected)">
-              <Plus :size="17" :stroke-width="2.2" />
-            </button>
             <button class="icon-btn" title="关闭" @click="closeDayPanel">
               <X :size="17" :stroke-width="2" />
             </button>
@@ -177,11 +202,11 @@ function askDelete(event: PlanEvent): void {
         <div class="panel-tabs">
           <button
             class="panel-tab"
-            :class="{ active: activeTab === 'events' }"
-            @click="activeTab = 'events'"
+            :class="{ active: activeTab === 'todos' }"
+            @click="activeTab = 'todos'"
           >
-            日程
-            <span class="tab-count">{{ occurrences.length }}</span>
+            待办
+            <span class="tab-count">{{ todos.length }}</span>
           </button>
           <button
             class="panel-tab"
@@ -192,12 +217,8 @@ function askDelete(event: PlanEvent): void {
             <i v-if="hasNote" class="tab-dot"></i>
           </button>
           <span class="tab-spacer"></span>
-          <span v-if="activeTab === 'events' && anniversaryCount" class="tab-anniv">
-            <Heart :size="10" fill="currentColor" :stroke-width="0" />
-            {{ anniversaryCount }} 个纪念日
-          </span>
-          <span v-else-if="activeTab === 'events'" class="tab-hint">
-            {{ occurrences.length }} 项安排
+          <span v-if="activeTab === 'todos'" class="tab-hint">
+            {{ remainingCount }} 项未完成
           </span>
           <span v-else class="tab-hint">
             <PencilLine :size="10" :stroke-width="2" />
@@ -205,58 +226,76 @@ function askDelete(event: PlanEvent): void {
           </span>
         </div>
 
-        <div v-if="activeTab === 'events'" class="event-list">
-          <article
-            v-for="(occurrence, index) in occurrences"
-            :key="`${occurrence.event.id}-${index}`"
-            class="event-item"
-            :class="{ anniversary: occurrence.anniversary }"
-            :style="{ '--c': eventColor(occurrence.event), animationDelay: `${index * 40}ms` }"
-            @click="editEvent(occurrence.event)"
-          >
-            <span class="item-bar"></span>
-            <div class="item-body">
-              <div class="item-top">
-                <Heart
-                  v-if="occurrence.anniversary"
-                  class="item-heart"
-                  :size="12"
-                  fill="currentColor"
-                  :stroke-width="0"
-                />
-                <span class="item-title">{{ occurrence.event.title }}</span>
-                <span
-                  v-if="statusById(occurrence.event.statusId)"
-                  class="status-pill"
-                >
-                  {{ statusById(occurrence.event.statusId)?.name }}
-                </span>
-                <span v-if="occurrence.event.repeatYearly" class="repeat-pill">每年</span>
-              </div>
-              <p v-if="occurrence.event.note" class="item-note">{{ occurrence.event.note }}</p>
-              <p v-if="rangeLabel(occurrence.event)" class="item-range">
-                {{ rangeLabel(occurrence.event) }}
-              </p>
-            </div>
-            <button
-              class="item-delete"
-              title="删除"
-              @click.stop="askDelete(occurrence.event)"
+        <div v-if="activeTab === 'todos'" class="todo-pane">
+          <div class="todo-add">
+            <select
+              v-model="newTodoStatusId"
+              class="todo-status-select"
+              :style="{ color: newTodoColor }"
+              title="待办状态"
+              @change="statusTouched = true"
             >
-              <Trash2 :size="14" :stroke-width="1.9" />
+              <option v-for="status in state.statuses" :key="status.id" :value="status.id">
+                {{ status.name }}
+              </option>
+              <option :value="null">无状态</option>
+            </select>
+            <input
+              ref="todoInput"
+              v-model="newTodoTitle"
+              class="todo-input"
+              placeholder="添加一条待办，回车保存…"
+              maxlength="200"
+              @keydown.enter.prevent="addTodoItem"
+            />
+            <button
+              class="todo-add-btn"
+              :disabled="!newTodoTitle.trim()"
+              title="添加待办"
+              @click="addTodoItem"
+            >
+              <Plus :size="15" :stroke-width="2.6" />
             </button>
-          </article>
+          </div>
 
-          <div v-if="!occurrences.length" class="empty-state">
-            <div class="empty-icon">
-              <CalendarPlus :size="22" :stroke-width="1.6" />
+          <div class="todo-list">
+            <div
+              v-for="todo in todos"
+              :key="todo.id"
+              class="todo-item"
+              :class="{ done: todo.done }"
+            >
+              <button
+                class="todo-check"
+                :class="{ checked: todo.done }"
+                :title="todo.done ? '标记为未完成' : '标记完成'"
+                @click="toggleTodo(todo)"
+              >
+                <Check v-if="todo.done" :size="11" :stroke-width="3" />
+              </button>
+              <span class="todo-title">{{ todo.title }}</span>
+              <select
+                class="todo-status"
+                :value="todo.statusId ?? ''"
+                :style="{ color: todoColor(todo.statusId) }"
+                title="待办状态"
+                @change="changeTodoStatus(todo, $event)"
+              >
+                <option v-for="status in state.statuses" :key="status.id" :value="status.id">
+                  {{ status.name }}
+                </option>
+                <option value="">无状态</option>
+              </select>
+              <button class="todo-delete" title="删除待办" @click="deleteTodoItem(todo)">
+                <Trash2 :size="13" :stroke-width="1.9" />
+              </button>
             </div>
-            <p class="empty-title">这一天还没有安排</p>
-            <p class="empty-text">留一点空白，也很美好。</p>
-            <button class="primary-btn" @click="newEventForDate(selected)">
-              <Plus :size="16" :stroke-width="2.4" />
-              添加日程
-            </button>
+
+            <div v-if="!todos.length" class="todo-empty">
+              <div class="empty-icon"><ListTodo :size="20" :stroke-width="1.7" /></div>
+              <p>这一天还没有待办</p>
+              <span>在上方输入一条，回车即可添加</span>
+            </div>
           </div>
         </div>
 
@@ -276,7 +315,7 @@ function askDelete(event: PlanEvent): void {
         </div>
 
         <footer class="panel-foot">
-          <span>{{ activeTab === 'events' ? '点击条目可编辑' : '内容会自动保存' }}</span>
+          <span>{{ activeTab === 'todos' ? '勾选完成 · 回车添加' : '内容会自动保存' }}</span>
           <span class="foot-dot"></span>
           <span>Esc 关闭</span>
         </footer>
@@ -355,7 +394,7 @@ function askDelete(event: PlanEvent): void {
 }
 
 .date-year {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text-3);
   letter-spacing: 0.04em;
 }
@@ -363,7 +402,7 @@ function askDelete(event: PlanEvent): void {
 .relative-chip {
   padding: 3px 9px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.03em;
   color: var(--accent-text);
@@ -397,7 +436,7 @@ function askDelete(event: PlanEvent): void {
   height: 30px;
   padding: 0 10px;
   border-radius: 9px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--text-3);
   transition: color 0.18s var(--ease-soft), background-color 0.18s var(--ease-soft);
@@ -432,7 +471,7 @@ function askDelete(event: PlanEvent): void {
   height: 17px;
   padding: 0 5px;
   border-radius: 999px;
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--accent-text);
   background: var(--accent-soft);
@@ -449,184 +488,210 @@ function askDelete(event: PlanEvent): void {
   flex: 1;
 }
 
-.tab-anniv {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 9.5px;
-  color: var(--rose);
-  white-space: nowrap;
-}
-
 .tab-hint {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 9.5px;
+  font-size: 11px;
   color: var(--text-3);
   white-space: nowrap;
 }
 
-.event-list {
+.todo-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.todo-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.todo-status-select {
+  width: 72px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 5px;
+}
+
+.todo-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  padding: 0 10px;
+  font-size: 13px;
+  transition: border-color 0.18s var(--ease-soft), box-shadow 0.18s var(--ease-soft);
+}
+
+.todo-input::placeholder {
+  color: var(--text-3);
+}
+
+.todo-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: var(--surface-solid);
+}
+
+.todo-add-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 9px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  transition: background-color 0.18s var(--ease-soft), color 0.18s var(--ease-soft);
+}
+
+.todo-add-btn:hover {
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+.todo-add-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.todo-list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 2px 14px 14px;
+  padding: 7px 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 3px;
 }
 
-.event-item {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 10px 8px 10px 15px;
-  border-radius: 13px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  cursor: pointer;
-  animation: itemIn 0.32s var(--ease-out) both;
-  transition: border-color 0.2s var(--ease-soft), background-color 0.2s var(--ease-soft),
-    transform 0.2s var(--ease-out), box-shadow 0.2s var(--ease-soft);
-}
-
-.event-item:hover {
-  transform: translateY(-1px);
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-float);
-}
-
-.event-item.anniversary {
-  background: color-mix(in srgb, var(--rose-soft) 55%, var(--surface-2));
-}
-
-.item-bar {
-  position: absolute;
-  left: 6px;
-  top: 11px;
-  bottom: 11px;
-  width: 3px;
-  border-radius: 999px;
-  background: var(--c);
-}
-
-.item-body {
-  flex: 1;
-  min-width: 0;
-}
-
-.item-top {
+.todo-item {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 10px;
+  transition: background-color 0.16s var(--ease-soft);
 }
 
-.item-heart {
+.todo-item:hover {
+  background: var(--surface-2);
+}
+
+.todo-check {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
   flex: none;
-  color: var(--rose);
+  border-radius: 6px;
+  border: 1.5px solid var(--border-strong);
+  color: #fff;
+  background: transparent;
+  transition: background-color 0.18s var(--ease-soft), border-color 0.18s var(--ease-soft),
+    transform 0.18s var(--ease-out);
 }
 
-.item-title {
+.todo-check:hover {
+  border-color: var(--accent);
+  transform: scale(1.06);
+}
+
+.todo-check.checked {
+  border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+.todo-title {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
-  font-weight: 600;
+  line-height: 1.45;
   color: var(--text);
   word-break: break-word;
 }
 
-.status-pill {
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 9.5px;
-  font-weight: 600;
-  color: var(--text-2);
-  background: color-mix(in srgb, var(--c) 16%, transparent);
+.todo-item.done .todo-title {
+  color: var(--text-3);
+  text-decoration: line-through;
 }
 
-.repeat-pill {
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 9px;
-  font-weight: 600;
-  color: var(--text-3);
+.todo-status {
+  width: 68px;
+  height: 25px;
+  flex: none;
   border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 4px;
 }
 
-.item-note {
-  margin: 5px 0 0;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--text-2);
-  white-space: pre-wrap;
-  word-break: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.item-range {
-  margin: 5px 0 0;
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.item-delete {
+.todo-delete {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 25px;
+  height: 25px;
   flex: none;
-  border-radius: 8px;
+  border-radius: 7px;
   color: var(--text-3);
   opacity: 0;
-  transition: opacity 0.18s var(--ease-soft), color 0.18s var(--ease-soft),
-    background-color 0.18s var(--ease-soft);
+  transition: opacity 0.16s var(--ease-soft), color 0.16s var(--ease-soft),
+    background-color 0.16s var(--ease-soft);
 }
 
-.event-item:hover .item-delete {
+.todo-item:hover .todo-delete {
   opacity: 1;
 }
 
-.item-delete:hover {
+.todo-delete:hover {
   color: var(--rose);
   background: var(--rose-soft);
 }
 
-.empty-state {
+.todo-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  flex: 1;
   gap: 4px;
-  padding: 40px 20px;
+  padding: 46px 20px;
   text-align: center;
 }
 
-.empty-icon {
+.todo-empty .empty-icon {
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: 6px;
-  border-radius: 16px;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 5px;
+  border-radius: 14px;
   color: var(--accent-text);
   background: var(--accent-soft);
 }
 
-.empty-title {
+.todo-empty p {
   margin: 0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
+  color: var(--text);
 }
 
-.empty-text {
-  margin: 0 0 12px;
+.todo-empty span {
   font-size: 11.5px;
   color: var(--text-3);
 }
@@ -648,7 +713,7 @@ function askDelete(event: PlanEvent): void {
   border-radius: 14px;
   background: var(--surface-2);
   padding: 13px 15px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.8;
   color: var(--text);
   transition: border-color 0.2s var(--ease-soft), box-shadow 0.2s var(--ease-soft),
@@ -670,7 +735,7 @@ function askDelete(event: PlanEvent): void {
   align-items: center;
   justify-content: space-between;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-3);
 }
 
@@ -690,7 +755,7 @@ function askDelete(event: PlanEvent): void {
   gap: 8px;
   padding: 11px;
   border-top: 1px solid var(--border);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-3);
 }
 
@@ -700,13 +765,6 @@ function askDelete(event: PlanEvent): void {
   border-radius: 50%;
   background: var(--text-3);
   opacity: 0.6;
-}
-
-@keyframes itemIn {
-  from {
-    opacity: 0;
-    transform: translateX(10px);
-  }
 }
 
 @media (max-width: 760px) {

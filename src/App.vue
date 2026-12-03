@@ -6,24 +6,50 @@ import HomeView from './components/HomeView.vue'
 import YearView from './components/YearView.vue'
 import MonthView from './components/MonthView.vue'
 import DayPanel from './components/DayPanel.vue'
-import EventEditor from './components/EventEditor.vue'
 import StatusManager from './components/StatusManager.vue'
+import SearchDialog from './components/SearchDialog.vue'
+import LockScreen from './components/LockScreen.vue'
+import PasswordSettings from './components/PasswordSettings.vue'
+import ThemeSettings from './components/ThemeSettings.vue'
+import DataTransfer from './components/DataTransfer.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import {
   cancelConfirm,
+  closeDataTransfer,
   closeDayPanel,
-  closeEditor,
+  closePasswordSettings,
+  closeSearch,
   closeStatusManager,
+  closeThemeSettings,
   initPlan,
+  openSearch,
   state,
 } from './store/plan'
 
 function handleKeydown(event: KeyboardEvent) {
+  if (state.locked) return
+
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    if (state.searchOpen) {
+      closeSearch()
+    } else {
+      openSearch()
+    }
+    return
+  }
+
   if (event.key !== 'Escape') return
-  if (state.confirm) {
+  if (state.searchOpen) {
+    closeSearch()
+  } else if (state.confirm) {
     cancelConfirm()
-  } else if (state.editing) {
-    closeEditor()
+  } else if (state.passwordSettingsOpen) {
+    closePasswordSettings()
+  } else if (state.themeSettingsOpen) {
+    closeThemeSettings()
+  } else if (state.dataTransferOpen) {
+    closeDataTransfer()
   } else if (state.statusManagerOpen) {
     closeStatusManager()
   } else if (state.selectedDate) {
@@ -61,6 +87,8 @@ onUnmounted(() => {
         <p class="boot-error-text">{{ state.error }}</p>
       </div>
 
+      <LockScreen v-else-if="state.locked" />
+
       <template v-else>
         <AppHeader />
         <main class="app-main">
@@ -71,8 +99,11 @@ onUnmounted(() => {
           </Transition>
         </main>
         <DayPanel />
-        <EventEditor />
         <StatusManager />
+        <PasswordSettings />
+        <ThemeSettings />
+        <DataTransfer />
+        <SearchDialog />
         <ConfirmDialog />
         <Teleport to="body">
           <Transition name="toast">

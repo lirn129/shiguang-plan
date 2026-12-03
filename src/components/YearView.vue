@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Heart } from '@lucide/vue'
 import {
   monthGrid,
   monthOf,
@@ -9,14 +8,13 @@ import {
   yearOf,
   type DayCell,
 } from '../lib/date'
-import { buildOccurrenceMap, type Occurrence } from '../lib/occurrence'
-import { eventColor, openDate, openMonth, state } from '../store/plan'
+import type { Todo } from '../types'
+import { openDayTodo, openMonth, state, todoColor, todosFor } from '../store/plan'
 
 const MONTHS = Array.from({ length: 12 }, (_, index) => index + 1)
 
 interface MiniDay extends DayCell {
-  occs: Occurrence[]
-  anniversary: boolean
+  todos: Todo[]
   note: boolean
 }
 
@@ -30,22 +28,19 @@ const today = todayKey()
 const todayYear = Number(today.slice(0, 4))
 const todayMonth = Number(today.slice(5, 7))
 
-const occurrenceMap = computed(() => buildOccurrenceMap(state.events, state.year))
-
 const months = computed<MiniMonth[]>(() =>
   MONTHS.map((month) => {
     const cells = monthGrid(state.year, month).map((cell) => {
-      const occs = occurrenceMap.value.get(cell.key) ?? []
+      const todos = todosFor(cell.key)
       return {
         ...cell,
-        occs,
-        anniversary: occs.some((item) => item.anniversary),
+        todos,
         note: Boolean(state.notes[cell.key]?.trim()),
       }
     })
     const count = cells
       .filter((cell) => cell.inMonth)
-      .reduce((total, cell) => total + cell.occs.length, 0)
+      .reduce((total, cell) => total + cell.todos.length, 0)
     return { month, cells, count }
   }),
 )
@@ -54,14 +49,14 @@ function isCurrentMonth(month: number): boolean {
   return state.year === todayYear && month === todayMonth
 }
 
-function dotsFor(cell: MiniDay): Occurrence[] {
-  return cell.occs.slice(0, 4)
+function dotsFor(cell: MiniDay): Todo[] {
+  return cell.todos.slice(0, 4)
 }
 
 function cellTitle(cell: MiniDay): string {
   const date = `${yearOf(cell.key)}年${monthOf(cell.key)}月${cell.day}日`
   const parts = [date]
-  if (cell.occs.length) parts.push(`${cell.occs.length} 项`)
+  if (cell.todos.length) parts.push(`${cell.todos.length} 项待办`)
   if (cell.note) parts.push('有记事')
   return parts.join(' · ')
 }
@@ -82,7 +77,7 @@ function cellTitle(cell: MiniDay): string {
             <span class="m-num">{{ item.month }}</span>
             <span class="m-unit">月</span>
           </button>
-          <span v-if="item.count" class="month-count">{{ item.count }} 项</span>
+          <span v-if="item.count" class="month-count">{{ item.count }} 待办</span>
         </header>
 
         <div class="week-row">
@@ -102,24 +97,18 @@ function cellTitle(cell: MiniDay): string {
               selected: cell.key === state.selectedDate,
             }"
             :title="cellTitle(cell)"
-            @click="openDate(cell.key)"
+            @click="openDayTodo(cell.key)"
           >
             <span class="d-num">{{ cell.day }}</span>
-            <span v-if="cell.inMonth && cell.occs.length" class="dots">
+            <span v-if="cell.inMonth && cell.todos.length" class="dots">
               <i
-                v-for="(occ, dotIndex) in dotsFor(cell)"
-                :key="dotIndex"
-                :style="{ background: eventColor(occ.event) }"
+                v-for="todo in dotsFor(cell)"
+                :key="todo.id"
+                :class="{ done: todo.done }"
+                :style="{ background: todoColor(todo.statusId) }"
               ></i>
-              <em v-if="cell.occs.length > 4" class="dot-more">+</em>
+              <em v-if="cell.todos.length > 4" class="dot-more">+</em>
             </span>
-            <Heart
-              v-if="cell.inMonth && cell.anniversary"
-              class="mini-heart"
-              :size="7"
-              fill="currentColor"
-              :stroke-width="0"
-            />
             <span v-if="cell.inMonth && cell.note" class="mini-note"></span>
           </button>
         </div>
@@ -132,9 +121,9 @@ function cellTitle(cell: MiniDay): string {
         <i :style="{ background: status.color }" />
         {{ status.name }}
       </span>
-      <span class="legend-item anniversary">
-        <Heart :size="10" fill="currentColor" :stroke-width="0" />
-        纪念日
+      <span class="legend-item note-legend">
+        <i class="note-dot"></i>
+        记事
       </span>
       <span class="foot-hint">点击日期可放大到月视图</span>
     </footer>
@@ -243,7 +232,7 @@ function cellTitle(cell: MiniDay): string {
 }
 
 .m-unit {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-3);
 }
@@ -255,7 +244,7 @@ function cellTitle(cell: MiniDay): string {
 .month-count {
   padding: 1px 7px;
   border-radius: 999px;
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text-3);
@@ -268,7 +257,7 @@ function cellTitle(cell: MiniDay): string {
   grid-template-columns: repeat(7, 1fr);
   margin-top: 3px;
   padding: 3px 0 4px;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-3);
   text-align: center;
@@ -302,7 +291,7 @@ function cellTitle(cell: MiniDay): string {
   height: 1.75em;
   padding: 0 1px;
   border-radius: 999px;
-  font-size: clamp(9px, 1.12vh, 11.5px);
+  font-size: clamp(11px, 1.28vh, 12.5px);
   font-weight: 500;
   color: var(--text-2);
   transition: background-color 0.18s var(--ease-soft), color 0.18s var(--ease-soft),
@@ -359,19 +348,15 @@ function cellTitle(cell: MiniDay): string {
   opacity: 0.92;
 }
 
+.dots i.done {
+  opacity: 0.35;
+}
+
 .dot-more {
-  font-size: 7px;
+  font-size: 10px;
   font-style: normal;
   line-height: 1;
   color: var(--text-3);
-}
-
-.mini-heart {
-  position: absolute;
-  top: 0;
-  right: 1px;
-  color: var(--rose);
-  opacity: 0.85;
 }
 
 .mini-note {
@@ -392,12 +377,12 @@ function cellTitle(cell: MiniDay): string {
   gap: 7px 14px;
   padding: 0 4px;
   min-height: 20px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text-3);
 }
 
 .foot-label {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.12em;
   opacity: 0.8;
@@ -416,8 +401,15 @@ function cellTitle(cell: MiniDay): string {
   border-radius: 50%;
 }
 
-.legend-item.anniversary {
-  color: var(--rose);
+.note-legend {
+  color: var(--accent-text);
+}
+
+.note-dot {
+  width: 5px !important;
+  height: 5px !important;
+  background: var(--accent);
+  opacity: 0.65;
 }
 
 .foot-hint {

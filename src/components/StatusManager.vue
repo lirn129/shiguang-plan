@@ -34,7 +34,7 @@ watch(
 )
 
 function countFor(id: number): number {
-  return state.events.filter((event) => event.statusId === id).length
+  return state.todos.filter((todo) => todo.statusId === id).length
 }
 
 function commit(row: Status): void {
@@ -61,7 +61,7 @@ function askDelete(row: Status): void {
   requestConfirm(
     {
       title: '删除状态？',
-      message: `「${row.name}」下的日程会保留，但不再带有此状态。`,
+      message: `「${row.name}」下的待办会保留，但不再带有此状态。`,
       confirmText: '删除',
     },
     () => void removeStatus(row.id),
@@ -79,7 +79,7 @@ function askDelete(row: Status): void {
               <div class="head-icon"><SlidersHorizontal :size="18" :stroke-width="1.9" /></div>
               <div>
                 <h2>状态与颜色</h2>
-                <p>为日程建立自己的分类方式</p>
+                <p>为待办建立自己的分类方式</p>
               </div>
             </div>
             <button class="icon-btn" title="关闭" @click="closeStatusManager">
@@ -127,7 +127,7 @@ function askDelete(row: Status): void {
             </div>
 
             <p class="hint">
-              颜色会同步到年视图、月视图与日程条目。纪念日的爱心标记是独立的，不受状态影响。
+              颜色会同步到年视图、月视图与待办条目，记事标记是独立的，不受状态影响。
             </p>
           </div>
         </div>
@@ -193,7 +193,7 @@ function askDelete(row: Status): void {
 
 .dialog-head p {
   margin: 2px 0 0;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--text-3);
 }
 
@@ -270,7 +270,7 @@ function askDelete(row: Status): void {
   flex: none;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-3);
   background: var(--surface-solid);
@@ -321,7 +321,7 @@ function askDelete(row: Status): void {
 
 .hint {
   margin: 0;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--text-3);
 }

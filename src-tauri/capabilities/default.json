@@ -6,6 +6,10 @@
   "permissions": [
     "core:default",
     "core:window:allow-set-theme",
+    "dialog:default",
+    "fs:default",
+    "fs:allow-read-text-file",
+    "fs:allow-write-text-file",
     "opener:default",
     "sql:default",
     "sql:allow-execute"

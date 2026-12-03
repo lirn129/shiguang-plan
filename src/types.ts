@@ -5,28 +5,20 @@ export interface Status {
   sortOrder: number
 }
 
-export interface PlanEvent {
+export interface Todo {
   id: number
-  title: string
   date: string
-  endDate: string | null
+  title: string
   statusId: number | null
-  color: string | null
-  note: string
-  isAnniversary: boolean
-  repeatYearly: boolean
+  done: boolean
+  sortOrder: number
 }
 
-export interface EventDraft {
-  id: number | null
-  title: string
+export interface TodoInput {
   date: string
-  endDate: string | null
+  title: string
   statusId: number | null
-  color: string | null
-  note: string
-  isAnniversary: boolean
-  repeatYearly: boolean
+  sortOrder: number
 }
 
 export interface StatusInput {
@@ -34,6 +26,13 @@ export interface StatusInput {
   name: string
   color: string
   sortOrder: number
+}
+
+export interface LockConfig {
+  enabled: boolean
+  hash: string
+  salt: string
+  iterations: number
 }
 
 export interface ConfirmRequest {
@@ -45,3 +44,4 @@ export interface ConfirmRequest {
 
 export type ViewMode = 'home' | 'year' | 'month'
 export type ThemeMode = 'light' | 'dark'
+export type ColorTheme = 'violet' | 'ocean' | 'forest' | 'sunset' | 'sakura' | 'graphite'

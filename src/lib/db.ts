@@ -1,14 +1,14 @@
 import Database from '@tauri-apps/plugin-sql'
-import type { EventDraft, PlanEvent, Status, StatusInput } from '../types'
+import type { Status, StatusInput, Todo, TodoInput } from '../types'
 
 const IS_TAURI = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 const DB_URL = 'sqlite:plan.db'
 
 const LS_KEYS = {
   statuses: 'shiguang.statuses.v1',
-  events: 'shiguang.events.v1',
-  settings: 'shiguang.settings.v1',
+  todos: 'shiguang.todos.v1',
   notes: 'shiguang.notes.v1',
+  settings: 'shiguang.settings.v1',
 } as const
 
 const DEFAULT_STATUSES: Array<Omit<Status, 'id'>> = [
@@ -48,15 +48,17 @@ function ensureLocalSeed(): void {
       DEFAULT_STATUSES.map((status, index) => ({ ...status, id: index + 1 })),
     )
   }
-  if (!window.localStorage.getItem(LS_KEYS.events)) {
-    writeLocal(LS_KEYS.events, [])
-  }
-  if (!window.localStorage.getItem(LS_KEYS.settings)) {
-    writeLocal(LS_KEYS.settings, {})
+  if (!window.localStorage.getItem(LS_KEYS.todos)) {
+    writeLocal(LS_KEYS.todos, [])
   }
   if (!window.localStorage.getItem(LS_KEYS.notes)) {
     writeLocal(LS_KEYS.notes, {})
   }
+  if (!window.localStorage.getItem(LS_KEYS.settings)) {
+    writeLocal(LS_KEYS.settings, {})
+  }
+  // The event model was replaced by daily todos.
+  window.localStorage.removeItem('shiguang.events.v1')
 }
 
 interface StatusRow {
@@ -66,29 +68,23 @@ interface StatusRow {
   sort_order: number
 }
 
-interface EventRow {
+interface TodoRow {
   id: number
-  title: string
   date: string
-  end_date: string | null
+  title: string
   status_id: number | null
-  color: string | null
-  note: string | null
-  is_anniversary: number
-  repeat_yearly: number
+  done: number
+  sort_order: number
 }
 
-function rowToEvent(row: EventRow): PlanEvent {
+function rowToTodo(row: TodoRow): Todo {
   return {
     id: row.id,
-    title: row.title,
     date: row.date,
-    endDate: row.end_date,
+    title: row.title,
     statusId: row.status_id,
-    color: row.color,
-    note: row.note ?? '',
-    isAnniversary: Boolean(row.is_anniversary),
-    repeatYearly: Boolean(row.repeat_yearly),
+    done: Boolean(row.done),
+    sortOrder: row.sort_order,
   }
 }
 
@@ -150,96 +146,154 @@ export async function saveStatus(input: StatusInput): Promise<number> {
 export async function deleteStatus(id: number): Promise<void> {
   if (IS_TAURI) {
     const db = await getDatabase()
-    await db.execute('UPDATE events SET status_id = NULL WHERE status_id = $1', [id])
+    await db.execute('UPDATE todos SET status_id = NULL WHERE status_id = $1', [id])
     await db.execute('DELETE FROM statuses WHERE id = $1', [id])
     return
   }
 
   ensureLocalSeed()
   const statuses = readLocal<Status[]>(LS_KEYS.statuses, []).filter((status) => status.id !== id)
-  const events = readLocal<PlanEvent[]>(LS_KEYS.events, []).map((event) =>
-    event.statusId === id ? { ...event, statusId: null } : event,
+  const todos = readLocal<Todo[]>(LS_KEYS.todos, []).map((todo) =>
+    todo.statusId === id ? { ...todo, statusId: null } : todo,
   )
   writeLocal(LS_KEYS.statuses, statuses)
-  writeLocal(LS_KEYS.events, events)
+  writeLocal(LS_KEYS.todos, todos)
 }
 
-export async function loadEvents(): Promise<PlanEvent[]> {
+export async function loadTodos(): Promise<Todo[]> {
   if (IS_TAURI) {
     const db = await getDatabase()
-    const rows = await db.select<EventRow[]>(
-      'SELECT id, title, date, end_date, status_id, color, note, is_anniversary, repeat_yearly FROM events ORDER BY date, id',
+    const rows = await db.select<TodoRow[]>(
+      'SELECT id, date, title, status_id, done, sort_order FROM todos ORDER BY date, done, sort_order, id',
     )
-    return rows.map(rowToEvent)
+    return rows.map(rowToTodo)
   }
 
   ensureLocalSeed()
-  return readLocal<PlanEvent[]>(LS_KEYS.events, []).sort(
-    (a, b) => a.date.localeCompare(b.date) || a.id - b.id,
+  return readLocal<Todo[]>(LS_KEYS.todos, []).sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      Number(a.done) - Number(b.done) ||
+      a.sortOrder - b.sortOrder ||
+      a.id - b.id,
   )
 }
 
-export async function saveEvent(draft: EventDraft): Promise<number> {
+export async function addTodo(input: TodoInput): Promise<Todo> {
   if (IS_TAURI) {
     const db = await getDatabase()
-    const params = [
-      draft.title,
-      draft.date,
-      draft.endDate || null,
-      draft.statusId,
-      draft.color,
-      draft.note,
-      draft.isAnniversary ? 1 : 0,
-      draft.repeatYearly ? 1 : 0,
-    ]
-
-    if (draft.id) {
-      await db.execute(
-        `UPDATE events
-         SET title = $1, date = $2, end_date = $3, status_id = $4, color = $5,
-             note = $6, is_anniversary = $7, repeat_yearly = $8, updated_at = datetime('now')
-         WHERE id = $9`,
-        [...params, draft.id],
-      )
-      return draft.id
-    }
-
     const result = await db.execute(
-      `INSERT INTO events
-         (title, date, end_date, status_id, color, note, is_anniversary, repeat_yearly)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      params,
+      'INSERT INTO todos (date, title, status_id, done, sort_order) VALUES ($1, $2, $3, 0, $4)',
+      [input.date, input.title, input.statusId, input.sortOrder],
     )
-    return Number(result.lastInsertId)
+    return {
+      id: Number(result.lastInsertId),
+      date: input.date,
+      title: input.title,
+      statusId: input.statusId,
+      done: false,
+      sortOrder: input.sortOrder,
+    }
   }
 
   ensureLocalSeed()
-  const events = readLocal<PlanEvent[]>(LS_KEYS.events, [])
-  if (draft.id) {
-    const next = events.map((event) =>
-      event.id === draft.id ? { ...event, ...draft, id: event.id } : event,
-    )
-    writeLocal(LS_KEYS.events, next)
-    return draft.id
+  const todos = readLocal<Todo[]>(LS_KEYS.todos, [])
+  const todo: Todo = {
+    id: todos.reduce((max, item) => Math.max(max, item.id), 0) + 1,
+    date: input.date,
+    title: input.title,
+    statusId: input.statusId,
+    done: false,
+    sortOrder: input.sortOrder,
   }
-
-  const id = events.reduce((max, event) => Math.max(max, event.id), 0) + 1
-  events.push({ ...draft, id })
-  writeLocal(LS_KEYS.events, events)
-  return id
+  todos.push(todo)
+  writeLocal(LS_KEYS.todos, todos)
+  return todo
 }
 
-export async function deleteEvent(id: number): Promise<void> {
+export async function setTodoDone(id: number, done: boolean): Promise<void> {
   if (IS_TAURI) {
     const db = await getDatabase()
-    await db.execute('DELETE FROM events WHERE id = $1', [id])
+    await db.execute(
+      "UPDATE todos SET done = $1, updated_at = datetime('now') WHERE id = $2",
+      [done ? 1 : 0, id],
+    )
+    return
+  }
+
+  ensureLocalSeed()
+  const todos = readLocal<Todo[]>(LS_KEYS.todos, []).map((todo) =>
+    todo.id === id ? { ...todo, done } : todo,
+  )
+  writeLocal(LS_KEYS.todos, todos)
+}
+
+export async function setTodoStatus(id: number, statusId: number | null): Promise<void> {
+  if (IS_TAURI) {
+    const db = await getDatabase()
+    await db.execute(
+      "UPDATE todos SET status_id = $1, updated_at = datetime('now') WHERE id = $2",
+      [statusId, id],
+    )
+    return
+  }
+
+  ensureLocalSeed()
+  const todos = readLocal<Todo[]>(LS_KEYS.todos, []).map((todo) =>
+    todo.id === id ? { ...todo, statusId } : todo,
+  )
+  writeLocal(LS_KEYS.todos, todos)
+}
+
+export async function replaceAllData(
+  statuses: Status[],
+  todos: Todo[],
+  notes: Record<string, string>,
+): Promise<void> {
+  if (IS_TAURI) {
+    const db = await getDatabase()
+    await db.execute('DELETE FROM todos')
+    await db.execute('DELETE FROM daily_notes')
+    await db.execute('DELETE FROM statuses')
+
+    for (const status of statuses) {
+      await db.execute(
+        'INSERT INTO statuses (id, name, color, sort_order) VALUES ($1, $2, $3, $4)',
+        [status.id, status.name, status.color, status.sortOrder],
+      )
+    }
+    for (const todo of todos) {
+      await db.execute(
+        'INSERT INTO todos (id, date, title, status_id, done, sort_order) VALUES ($1, $2, $3, $4, $5, $6)',
+        [todo.id, todo.date, todo.title, todo.statusId, todo.done ? 1 : 0, todo.sortOrder],
+      )
+    }
+    for (const [date, content] of Object.entries(notes)) {
+      await db.execute('INSERT INTO daily_notes (date, content) VALUES ($1, $2)', [
+        date,
+        content,
+      ])
+    }
+    return
+  }
+
+  ensureLocalSeed()
+  writeLocal(LS_KEYS.statuses, statuses)
+  writeLocal(LS_KEYS.todos, todos)
+  writeLocal(LS_KEYS.notes, notes)
+}
+
+export async function deleteTodo(id: number): Promise<void> {
+  if (IS_TAURI) {
+    const db = await getDatabase()
+    await db.execute('DELETE FROM todos WHERE id = $1', [id])
     return
   }
 
   ensureLocalSeed()
   writeLocal(
-    LS_KEYS.events,
-    readLocal<PlanEvent[]>(LS_KEYS.events, []).filter((event) => event.id !== id),
+    LS_KEYS.todos,
+    readLocal<Todo[]>(LS_KEYS.todos, []).filter((todo) => todo.id !== id),
   )
 }
 
@@ -313,5 +367,18 @@ export async function setSetting(key: string, value: string): Promise<void> {
   ensureLocalSeed()
   const settings = readLocal<Record<string, string>>(LS_KEYS.settings, {})
   settings[key] = value
+  writeLocal(LS_KEYS.settings, settings)
+}
+
+export async function deleteSetting(key: string): Promise<void> {
+  if (IS_TAURI) {
+    const db = await getDatabase()
+    await db.execute('DELETE FROM settings WHERE key = $1', [key])
+    return
+  }
+
+  ensureLocalSeed()
+  const settings = readLocal<Record<string, string>>(LS_KEYS.settings, {})
+  delete settings[key]
   writeLocal(LS_KEYS.settings, settings)
 }
