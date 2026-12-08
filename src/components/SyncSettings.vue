@@ -110,6 +110,32 @@ async function runSync(): Promise<void> {
               </div>
             </section>
 
+            <section class="sync-section">
+              <div class="section-head">
+                <span class="section-label">账号</span>
+                <span v-if="!isRemote && state.session" class="section-note">仅本机模式，登录状态保留</span>
+              </div>
+              <div v-if="state.session" class="account-row">
+                <div class="account-main">
+                  <span class="account-avatar"><UserRound :size="15" :stroke-width="2" /></span>
+                  <div class="account-text">
+                    <b>{{ state.session.username }}</b>
+                    <small>{{ state.session.server }}</small>
+                  </div>
+                </div>
+                <button class="ghost-btn small logout-btn" type="button" @click="logoutRemote">
+                  <LogOut :size="13" :stroke-width="2" />
+                  退出登录
+                </button>
+              </div>
+              <button v-else class="primary-btn account-login" type="button" @click="openAuth">
+                登录或注册账号
+              </button>
+              <p v-if="!isRemote" class="section-hint">
+                当前数据只保存在本机；切换到「远程同步」后，登录的账号才会参与同步。
+              </p>
+            </section>
+
             <template v-if="isRemote">
               <section class="sync-section">
                 <span class="section-label">服务器地址</span>
@@ -131,26 +157,6 @@ async function runSync(): Promise<void> {
                 <p class="section-hint">
                   本机运行服务端时填 <code>http://127.0.0.1:8787</code>；部署到服务器后填对应地址。
                 </p>
-              </section>
-
-              <section class="sync-section">
-                <span class="section-label">账号</span>
-                <div v-if="state.session" class="account-row">
-                  <div class="account-main">
-                    <span class="account-avatar"><UserRound :size="15" :stroke-width="2" /></span>
-                    <div class="account-text">
-                      <b>{{ state.session.username }}</b>
-                      <small>{{ state.session.server }}</small>
-                    </div>
-                  </div>
-                  <button class="ghost-btn small" type="button" @click="logoutRemote">
-                    <LogOut :size="13" :stroke-width="2" />
-                    退出
-                  </button>
-                </div>
-                <button v-else class="primary-btn account-login" type="button" @click="openAuth">
-                  登录或注册账号
-                </button>
               </section>
 
               <section v-if="state.session" class="sync-section">
@@ -266,6 +272,27 @@ async function runSync(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.section-note {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.logout-btn {
+  color: var(--rose);
+  border-color: color-mix(in srgb, var(--rose) 30%, var(--border));
+}
+
+.logout-btn:hover {
+  background: color-mix(in srgb, var(--rose) 10%, transparent);
 }
 
 .section-label {
