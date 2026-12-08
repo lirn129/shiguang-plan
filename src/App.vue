@@ -3,6 +3,7 @@ import { onMounted, onUnmounted } from 'vue'
 import { CalendarDays } from '@lucide/vue'
 import AppHeader from './components/AppHeader.vue'
 import HomeView from './components/HomeView.vue'
+import WeekView from './components/WeekView.vue'
 import YearView from './components/YearView.vue'
 import MonthView from './components/MonthView.vue'
 import DayPanel from './components/DayPanel.vue'
@@ -94,8 +95,9 @@ onUnmounted(() => {
         <main class="app-main">
           <Transition name="view" mode="out-in">
             <HomeView v-if="state.view === 'home'" key="home" />
-            <YearView v-else-if="state.view === 'year'" key="year" />
-            <MonthView v-else key="month" />
+            <WeekView v-else-if="state.view === 'week'" key="week" />
+            <MonthView v-else-if="state.view === 'month'" key="month" />
+            <YearView v-else key="year" />
           </Transition>
         </main>
         <DayPanel />

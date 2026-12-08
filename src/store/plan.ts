@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import * as db from '../lib/db'
-import { addMonths, parseKey, todayKey } from '../lib/date'
+import { addDaysKey, addMonths, pad2, parseKey, todayKey, weekStartKey } from '../lib/date'
 import { makeBackup, parseBackup, type BackupData } from '../lib/backup'
 import { saveBackupFile } from '../lib/backupFile'
 import { createPasswordConfig, verifyPassword } from '../lib/password'
@@ -22,6 +22,7 @@ export const state = reactive({
   error: '',
   year: now.getFullYear(),
   month: now.getMonth() + 1,
+  weekStart: weekStartKey(todayKey()),
   view: 'home' as ViewMode,
   selectedDate: null as string | null,
   statuses: [] as Status[],
@@ -226,10 +227,23 @@ export function toggleTheme(): void {
 }
 
 export function setView(view: ViewMode): void {
+  const previousView = state.view
+  const previousSelected = state.selectedDate
   state.view = view
-  if (view === 'home' || view === 'year') {
+  if (view === 'home' || view === 'year' || view === 'week') {
     state.selectedDate = null
     state.pendingDayTab = null
+  }
+  if (view === 'week' && previousView !== 'week') {
+    const anchor =
+      previousSelected ||
+      (state.year === now.getFullYear() && state.month === now.getMonth() + 1
+        ? todayKey()
+        : `${state.year}-${pad2(state.month)}-01`)
+    state.weekStart = weekStartKey(anchor)
+    const start = parseKey(state.weekStart)
+    state.year = start.getFullYear()
+    state.month = start.getMonth() + 1
   }
 }
 
@@ -248,6 +262,16 @@ export function navigate(delta: number): void {
     return
   }
 
+  if (state.view === 'week') {
+    state.weekStart = addDaysKey(state.weekStart, delta * 7)
+    const start = parseKey(state.weekStart)
+    state.year = start.getFullYear()
+    state.month = start.getMonth() + 1
+    state.selectedDate = null
+    state.pendingDayTab = null
+    return
+  }
+
   const next = addMonths(state.year, state.month, delta)
   state.year = next.year
   state.month = next.month
@@ -259,17 +283,30 @@ export function goToday(): void {
   const today = parseKey(todayKey())
   state.year = today.getFullYear()
   state.month = today.getMonth() + 1
-  if (state.view === 'month') {
+  state.weekStart = weekStartKey(todayKey())
+  if (state.view === 'month' || state.view === 'week') {
     state.selectedDate = todayKey()
     state.pendingDayTab = 'todos'
   }
+}
+
+export function selectDate(key: string): void {
+  const date = parseKey(key)
+  state.year = date.getFullYear()
+  state.month = date.getMonth() + 1
+  if (state.view === 'week') state.weekStart = weekStartKey(key)
+  state.selectedDate = key
 }
 
 export function openDate(key: string): void {
   const date = parseKey(key)
   state.year = date.getFullYear()
   state.month = date.getMonth() + 1
-  state.view = 'month'
+  if (state.view === 'week') {
+    state.weekStart = weekStartKey(key)
+  } else {
+    state.view = 'month'
+  }
   state.selectedDate = key
   state.pendingDayTab = 'todos'
 }

@@ -180,7 +180,7 @@ onBeforeUnmount(flushNote)
 <template>
   <Teleport to="body">
     <Transition name="drawer">
-      <aside v-if="state.view === 'month' && selected" class="day-panel">
+      <aside v-if="(state.view === 'month' || state.view === 'week') && selected" class="day-panel">
         <header class="panel-head">
           <div class="date-block">
             <span class="date-day">{{ dayOf(selected) }}</span>

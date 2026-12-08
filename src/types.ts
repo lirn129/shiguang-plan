@@ -42,6 +42,6 @@ export interface ConfirmRequest {
   action: () => void
 }
 
-export type ViewMode = 'home' | 'year' | 'month'
+export type ViewMode = 'home' | 'week' | 'month' | 'year'
 export type ThemeMode = 'light' | 'dark'
 export type ColorTheme = 'violet' | 'ocean' | 'forest' | 'sunset' | 'sakura' | 'graphite'

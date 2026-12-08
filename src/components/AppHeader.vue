@@ -14,7 +14,7 @@ import {
   Settings2,
   Sun,
 } from '@lucide/vue'
-import { todayKey } from '../lib/date'
+import { addDaysKey, dayOf, monthOf, todayKey, weekNumber } from '../lib/date'
 import {
   goHome,
   goToday,
@@ -32,7 +32,8 @@ import {
 
 const isHome = computed(() => state.view === 'home')
 const isMonth = computed(() => state.view === 'month')
-const viewIndex = computed(() => ['home', 'year', 'month'].indexOf(state.view))
+const isWeek = computed(() => state.view === 'week')
+const viewIndex = computed(() => ['home', 'week', 'month', 'year'].indexOf(state.view))
 
 const addMenuOpen = ref(false)
 const addGroupRef = ref<HTMLElement | null>(null)
@@ -73,11 +74,17 @@ onUnmounted(() => {
   document.removeEventListener('click', handleDocumentClick)
   document.removeEventListener('keydown', handleKeydown)
 })
-const periodMain = computed(() => (isMonth.value ? state.month : state.year))
-const periodUnit = computed(() => (isMonth.value ? '月' : '年'))
-const periodSub = computed(() =>
-  isMonth.value ? `${state.year} 年 · 月度视图` : `${state.year} · 年度总览`,
+const weekEnd = computed(() => addDaysKey(state.weekStart, 6))
+const periodMain = computed(() =>
+  isWeek.value ? weekNumber(state.weekStart) : isMonth.value ? state.month : state.year,
 )
+const periodUnit = computed(() => (isWeek.value ? '周' : isMonth.value ? '月' : '年'))
+const periodSub = computed(() => {
+  if (isWeek.value) {
+    return `${monthOf(state.weekStart)}月${dayOf(state.weekStart)}日 – ${monthOf(weekEnd.value)}月${dayOf(weekEnd.value)}日 · ${state.year} 年`
+  }
+  return isMonth.value ? `${state.year} 年 · 月度视图` : `${state.year} · 年度总览`
+})
 </script>
 
 <template>
@@ -128,12 +135,12 @@ const periodSub = computed(() =>
         </button>
         <button
           class="seg-item"
-          :class="{ active: state.view === 'year' }"
+          :class="{ active: isWeek }"
           role="tab"
-          :aria-selected="state.view === 'year'"
-          @click="setView('year')"
+          :aria-selected="isWeek"
+          @click="setView('week')"
         >
-          年
+          周
         </button>
         <button
           class="seg-item"
@@ -143,6 +150,15 @@ const periodSub = computed(() =>
           @click="setView('month')"
         >
           月
+        </button>
+        <button
+          class="seg-item"
+          :class="{ active: state.view === 'year' }"
+          role="tab"
+          :aria-selected="state.view === 'year'"
+          @click="setView('year')"
+        >
+          年
         </button>
       </div>
 
@@ -214,7 +230,7 @@ const periodSub = computed(() =>
 <style scoped>
 .topbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 18px;
   height: var(--header-h);
@@ -274,6 +290,7 @@ const periodSub = computed(() =>
 
 .nav {
   grid-column: 2;
+  justify-self: center;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -358,8 +375,9 @@ const periodSub = computed(() =>
 
 .segmented {
   position: relative;
+  flex: none;
   display: flex;
-  width: 150px;
+  width: 168px;
   height: 38px;
   padding: 3px;
   border-radius: 12px;
@@ -371,7 +389,7 @@ const periodSub = computed(() =>
   position: absolute;
   top: 3px;
   left: 3px;
-  width: 48px;
+  width: calc((100% - 6px) / 4);
   height: calc(100% - 6px);
   border-radius: 9px;
   background: var(--surface-solid);
@@ -383,8 +401,10 @@ const periodSub = computed(() =>
   position: relative;
   z-index: 1;
   flex: 1;
+  padding: 0 2px;
   border-radius: 9px;
-  font-size: 12.5px;
+  font-size: 12px;
+  white-space: nowrap;
   font-weight: 600;
   color: var(--text-3);
   transition: color 0.2s var(--ease-soft);

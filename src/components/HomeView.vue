@@ -81,8 +81,16 @@ const todayNotePreview = computed(() => {
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-    .slice(0, 2)
+    .slice(0, 4)
     .join('\n')
+})
+
+// 待办越多，记事预览留的行数越少，避免把面板撑太满
+const notePreviewLines = computed(() => {
+  const count = todayTodos.value.length
+  if (count === 0) return 4
+  if (count <= 2) return 3
+  return 2
 })
 
 const hasTodayContent = computed(
@@ -334,7 +342,7 @@ function openTodayNote(): void {
                   <span class="today-note-label">
                     {{ todayNote ? '今日记事' : '写今日记事' }}
                   </span>
-                  <span class="today-note-preview">
+                  <span class="today-note-preview" :style="{ '--note-lines': notePreviewLines }">
                     {{ todayNote ? todayNotePreview : '记下今天的心情、想法或一句话…' }}
                   </span>
                 </span>
@@ -816,7 +824,7 @@ function openTodayNote(): void {
 
 .today-todo {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 9px;
   padding: 7px 8px 7px 10px;
   border-radius: 10px;
@@ -855,7 +863,7 @@ function openTodayNote(): void {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   text-align: left;
 }
@@ -863,11 +871,14 @@ function openTodayNote(): void {
 .today-todo-title {
   flex: 1;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
   font-size: 13px;
   font-weight: 500;
+  line-height: 1.4;
   color: var(--text);
 }
 
@@ -878,6 +889,7 @@ function openTodayNote(): void {
 
 .today-todo-status {
   flex: none;
+  margin-top: 1px;
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 11px;
@@ -908,6 +920,7 @@ function openTodayNote(): void {
 }
 
 .today-note.filled {
+  align-items: flex-start;
   border-style: solid;
   border-color: var(--border);
   background: var(--surface-2);
@@ -915,7 +928,12 @@ function openTodayNote(): void {
 
 .today-note > svg {
   flex: none;
+  align-self: center;
   color: var(--text-3);
+}
+
+.today-note.filled .today-note-icon {
+  margin-top: 1px;
 }
 
 .today-note-icon {
@@ -946,16 +964,12 @@ function openTodayNote(): void {
 .today-note-preview {
   font-size: 11.5px;
   color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.col-main.has-today .today-note-preview {
   white-space: pre-line;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: var(--note-lines, 3);
   -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
   line-height: 1.5;
 }
 
@@ -1109,12 +1123,15 @@ function openTodayNote(): void {
 .up-title {
   flex: 1;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.4;
   color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .up-status {
@@ -1358,9 +1375,12 @@ function openTodayNote(): void {
 .note-snippet {
   font-size: 12px;
   color: var(--text-2);
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  word-break: break-word;
+  line-height: 1.45;
 }
 
 .notes-empty {

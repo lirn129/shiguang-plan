@@ -72,6 +72,21 @@ export function monthLabel(year: number, month: number): string {
   return `${year}年 ${month}月`
 }
 
+/** 返回所在周的周一（周一为一周起点） */
+export function weekStartKey(key: string): string {
+  return addDaysKey(key, -weekdayIndex(key))
+}
+
+/** ISO 周序号 */
+export function weekNumber(key: string): number {
+  const [year, month, day] = key.split('-').map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  const dayNum = date.getUTCDay() || 7
+  date.setUTCDate(date.getUTCDate() + 4 - dayNum)
+  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1))
+  return Math.ceil(((date.getTime() - yearStart.getTime()) / 86400000 + 1) / 7)
+}
+
 export interface DayCell {
   key: string
   day: number
