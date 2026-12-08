@@ -1,6 +1,22 @@
 import { reactive } from 'vue'
 import * as db from '../lib/db'
 import { addDaysKey, addMonths, pad2, parseKey, todayKey, weekStartKey } from '../lib/date'
+import {
+  AuthExpiredError,
+  clearSession,
+  loadMode,
+  loadServer,
+  loadSession,
+  saveMode,
+  saveServer,
+  saveSession,
+  syncWithServer,
+  loginUser,
+  registerUser,
+  type RemoteSession,
+  type StorageMode,
+} from '../lib/sync'
+import { applySnapshot, exportSnapshot } from '../lib/db'
 import { makeBackup, parseBackup, type BackupData } from '../lib/backup'
 import { saveBackupFile } from '../lib/backupFile'
 import { createPasswordConfig, verifyPassword } from '../lib/password'
@@ -45,6 +61,14 @@ export const state = reactive({
   toast: '',
   confirm: null as ConfirmRequest | null,
   searchOpen: false,
+  storageMode: 'local' as StorageMode,
+  serverUrl: '',
+  session: null as RemoteSession | null,
+  syncStatus: 'idle' as 'idle' | 'syncing' | 'error',
+  syncMessage: '',
+  lastSyncAt: '',
+  authOpen: false,
+  syncSettingsOpen: false,
 })
 
 let toastTimer: number | undefined
@@ -111,7 +135,17 @@ export async function initPlan(): Promise<void> {
     }
     state.locked = state.lock.enabled
     state.view = 'home'
+    state.storageMode = loadMode()
+    state.serverUrl = loadServer()
+    state.session = loadSession()
     await refresh()
+    if (state.storageMode === 'remote') {
+      if (!state.session) {
+        state.authOpen = true
+      } else {
+        void syncNow()
+      }
+    }
   } catch (error) {
     state.error = errorText(error)
   } finally {
@@ -137,6 +171,7 @@ export async function saveDailyNote(date: string, content: string): Promise<void
   } else {
     delete state.notes[date]
   }
+  scheduleSync()
 }
 
 export function noteFor(date: string): string {
@@ -179,6 +214,7 @@ export async function addTodo(
   try {
     const todo = await db.addTodo({ date, title: trimmed, statusId, sortOrder })
     state.todos.push(todo)
+    scheduleSync()
     return todo
   } catch (error) {
     notify(`添加失败：${errorText(error)}`)
@@ -193,6 +229,7 @@ export async function setTodoDone(id: number, done: boolean): Promise<void> {
   todo.done = done
   try {
     await db.setTodoDone(id, done)
+    scheduleSync()
   } catch (error) {
     todo.done = previous
     notify(`更新失败：${errorText(error)}`)
@@ -206,6 +243,7 @@ export async function setTodoStatus(id: number, statusId: number | null): Promis
   todo.statusId = statusId
   try {
     await db.setTodoStatus(id, statusId)
+    scheduleSync()
   } catch (error) {
     todo.statusId = previous
     notify(`更新失败：${errorText(error)}`)
@@ -216,6 +254,7 @@ export async function removeTodo(id: number): Promise<void> {
   try {
     await db.deleteTodo(id)
     state.todos = state.todos.filter((todo) => todo.id !== id)
+    scheduleSync()
     notify('待办已删除')
   } catch (error) {
     notify(`删除失败：${errorText(error)}`)
@@ -331,6 +370,135 @@ export function openMonth(year: number, month: number): void {
 export function closeDayPanel(): void {
   state.selectedDate = null
   state.pendingDayTab = null
+}
+
+let syncTimer: number | undefined
+let syncing = false
+
+function scheduleSync(): void {
+  if (state.storageMode !== 'remote' || !state.session) return
+  window.clearTimeout(syncTimer)
+  syncTimer = window.setTimeout(() => {
+    void syncNow()
+  }, 1200)
+}
+
+export async function syncNow(): Promise<void> {
+  if (!state.session || syncing) return
+  if (state.storageMode !== 'remote') return
+  syncing = true
+  state.syncStatus = 'syncing'
+  state.syncMessage = ''
+  try {
+    const local = await exportSnapshot()
+    const result = await syncWithServer(state.session.server, state.session.token, local)
+    if (result.pushed || result.replace) {
+      await applySnapshot(result.snapshot, result.replace)
+      await refresh()
+    }
+    const next: RemoteSession = { ...state.session, revision: result.revision }
+    state.session = next
+    saveSession(next)
+    state.syncStatus = 'idle'
+    state.lastSyncAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+    state.syncMessage = result.pushed ? '已同步到服务器' : '已是最新'
+  } catch (error) {
+    if (error instanceof AuthExpiredError) {
+      clearSession()
+      state.session = null
+      state.authOpen = true
+      state.syncStatus = 'error'
+      state.syncMessage = '登录已过期，请重新登录'
+    } else {
+      state.syncStatus = 'error'
+      state.syncMessage = errorText(error)
+    }
+  } finally {
+    syncing = false
+  }
+}
+
+export function setStorageMode(mode: StorageMode): void {
+  state.storageMode = mode
+  saveMode(mode)
+  if (mode === 'remote') {
+    state.syncSettingsOpen = false
+    if (!state.session) {
+      state.authOpen = true
+    } else {
+      void syncNow()
+    }
+  } else {
+    state.authOpen = false
+    state.syncStatus = 'idle'
+    state.syncMessage = ''
+  }
+}
+
+export function setServerUrl(url: string): void {
+  state.serverUrl = url.trim().replace(/\/+$/, '')
+  saveServer(state.serverUrl)
+}
+
+export async function loginRemote(server: string, username: string, password: string): Promise<void> {
+  const result = await loginUser(server, username, password)
+  setServerUrl(server)
+  state.session = {
+    server: state.serverUrl,
+    token: result.token,
+    username: result.username,
+    revision: 0,
+  }
+  saveSession(state.session)
+  state.storageMode = 'remote'
+  saveMode('remote')
+  state.authOpen = false
+  state.syncStatus = 'idle'
+  await syncNow()
+}
+
+export async function registerRemote(server: string, username: string, password: string): Promise<void> {
+  const result = await registerUser(server, username, password)
+  setServerUrl(server)
+  state.session = {
+    server: state.serverUrl,
+    token: result.token,
+    username: result.username,
+    revision: 0,
+  }
+  saveSession(state.session)
+  state.storageMode = 'remote'
+  saveMode('remote')
+  state.authOpen = false
+  state.syncStatus = 'idle'
+  await syncNow()
+}
+
+export function logoutRemote(): void {
+  clearSession()
+  state.session = null
+  state.syncStatus = 'idle'
+  state.syncMessage = ''
+  state.lastSyncAt = ''
+  state.syncSettingsOpen = false
+  if (state.storageMode === 'remote') state.authOpen = true
+}
+
+export function openSyncSettings(): void {
+  state.syncSettingsOpen = true
+}
+
+export function closeSyncSettings(): void {
+  state.syncSettingsOpen = false
+}
+
+export function openAuth(): void {
+  state.syncSettingsOpen = false
+  state.authOpen = true
+}
+
+export function closeAuth(): void {
+  if (state.session) state.authOpen = false
 }
 
 async function verifyLockPassword(password: string): Promise<boolean> {
@@ -479,6 +647,7 @@ async function applyImport(backup: BackupData): Promise<void> {
     await db.replaceAllData(backup.statuses, backup.todos, backup.notes)
     closeDayPanel()
     await refresh()
+    scheduleSync()
     state.dataTransferOpen = false
     notify(
       `已导入 ${backup.todos.length} 条待办、${Object.keys(backup.notes).length} 篇记事`,
@@ -535,6 +704,7 @@ export async function addStatus(name: string, color: string): Promise<void> {
   const sortOrder = state.statuses.reduce((max, status) => Math.max(max, status.sortOrder), -1) + 1
   await db.saveStatus({ id: null, name: trimmed, color, sortOrder })
   await refresh()
+  scheduleSync()
   notify('状态已添加')
 }
 
@@ -551,10 +721,12 @@ export async function updateStatus(status: Status): Promise<void> {
     sortOrder: status.sortOrder,
   })
   await refresh()
+  scheduleSync()
 }
 
 export async function removeStatus(id: number): Promise<void> {
   await db.deleteStatus(id)
   await refresh()
+  scheduleSync()
   notify('状态已删除')
 }

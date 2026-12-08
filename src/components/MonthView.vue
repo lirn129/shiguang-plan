@@ -258,6 +258,7 @@ function visibleTodos(cell: DayView): Todo[] {
 }
 
 .today-chip {
+  white-space: nowrap;
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 11px;

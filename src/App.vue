@@ -10,6 +10,8 @@ import DayPanel from './components/DayPanel.vue'
 import StatusManager from './components/StatusManager.vue'
 import SearchDialog from './components/SearchDialog.vue'
 import LockScreen from './components/LockScreen.vue'
+import AuthScreen from './components/AuthScreen.vue'
+import SyncSettings from './components/SyncSettings.vue'
 import PasswordSettings from './components/PasswordSettings.vue'
 import ThemeSettings from './components/ThemeSettings.vue'
 import DataTransfer from './components/DataTransfer.vue'
@@ -18,9 +20,11 @@ import {
   cancelConfirm,
   closeDataTransfer,
   closeDayPanel,
+  closeAuth,
   closePasswordSettings,
   closeSearch,
   closeStatusManager,
+  closeSyncSettings,
   closeThemeSettings,
   initPlan,
   openSearch,
@@ -45,6 +49,10 @@ function handleKeydown(event: KeyboardEvent) {
     closeSearch()
   } else if (state.confirm) {
     cancelConfirm()
+  } else if (state.authOpen) {
+    closeAuth()
+  } else if (state.syncSettingsOpen) {
+    closeSyncSettings()
   } else if (state.passwordSettingsOpen) {
     closePasswordSettings()
   } else if (state.themeSettingsOpen) {
@@ -89,6 +97,7 @@ onUnmounted(() => {
       </div>
 
       <LockScreen v-else-if="state.locked" />
+      <AuthScreen v-else-if="state.authOpen" />
 
       <template v-else>
         <AppHeader />
@@ -105,6 +114,7 @@ onUnmounted(() => {
         <PasswordSettings />
         <ThemeSettings />
         <DataTransfer />
+        <SyncSettings />
         <SearchDialog />
         <ConfirmDialog />
         <Teleport to="body">

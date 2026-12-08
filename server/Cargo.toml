@@ -1,0 +1,16 @@
+[package]
+name = "shiguang-server"
+version = "0.1.0"
+edition = "2021"
+description = "时光计划同步服务端"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+argon2 = "0.5"
+jsonwebtoken = "9"
+tower-http = { version = "0.6", features = ["cors"] }
+rand = "0.8"

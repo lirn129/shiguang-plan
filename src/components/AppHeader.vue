@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   Database,
   ListTodo,
   LockKeyhole,
@@ -25,6 +26,7 @@ import {
   openPasswordSettings,
   openSearch,
   openStatusManager,
+  openSyncSettings,
   openThemeSettings,
   setView,
   state,
@@ -161,6 +163,16 @@ const periodSub = computed(() => {
           年
         </button>
       </div>
+
+      <button
+        class="icon-btn sync-btn"
+        :class="{ active: state.storageMode === 'remote', error: state.syncStatus === 'error' }"
+        title="账号与同步"
+        @click="openSyncSettings"
+      >
+        <Cloud :size="18" :stroke-width="1.9" />
+        <span v-if="state.storageMode === 'remote'" class="sync-dot" aria-hidden="true"></span>
+      </button>
 
       <button class="icon-btn" title="搜索（Ctrl K）" @click="openSearch">
         <Search :size="18" :stroke-width="1.9" />
@@ -416,6 +428,29 @@ const periodSub = computed(() => {
 
 .theme-btn {
   position: relative;
+}
+
+.sync-btn {
+  position: relative;
+}
+
+.sync-dot {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 0 2px var(--surface-solid);
+}
+
+.sync-btn.error .sync-dot {
+  background: var(--rose);
+}
+
+.sync-btn.active {
+  color: var(--accent-text);
 }
 
 .theme-btn :deep(svg) {
