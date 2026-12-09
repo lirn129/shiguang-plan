@@ -250,6 +250,8 @@ export interface SyncResult {
   revision: number
   pushed: boolean
   replace: boolean
+  /** 合并结果和本地快照不同，需要写回本地 */
+  localChanged: boolean
 }
 
 const DEFAULT_NAMES = ['待办', '进行中', '已完成', '重要', '灵感']
@@ -279,12 +281,13 @@ export async function syncWithServer(
       replace = true
     }
     const merged = mergeSnapshots(base, remote.data)
+    const localChanged = replace || !snapshotsEqual(merged, local)
     if (snapshotsEqual(merged, remote.data)) {
-      return { snapshot: merged, revision: remote.revision, pushed: false, replace }
+      return { snapshot: merged, revision: remote.revision, pushed: false, replace, localChanged }
     }
     try {
       const revision = await pushRemote(server, token, remote.revision, merged)
-      return { snapshot: merged, revision, pushed: true, replace }
+      return { snapshot: merged, revision, pushed: true, replace, localChanged }
     } catch (error) {
       const conflict = error as Error & { status?: number }
       if (conflict.status !== 409) throw error

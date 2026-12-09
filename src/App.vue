@@ -29,6 +29,7 @@ import {
   initPlan,
   openSearch,
   state,
+  syncNow,
 } from './store/plan'
 
 function handleKeydown(event: KeyboardEvent) {
@@ -66,13 +67,34 @@ function handleKeydown(event: KeyboardEvent) {
   }
 }
 
+let unlistenClose: (() => void) | undefined
+
 onMounted(() => {
   void initPlan()
   window.addEventListener('keydown', handleKeydown)
+
+  if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
+    import('@tauri-apps/api/window')
+      .then(async ({ getCurrentWindow }) => {
+        const win = getCurrentWindow()
+        unlistenClose = await win.onCloseRequested(async (event) => {
+          if (state.storageMode !== 'remote' || !state.session) return
+          event.preventDefault()
+          // 关窗前尽力把最后一条改动推上去，最多等 2.5 秒
+          await Promise.race([
+            syncNow().catch(() => undefined),
+            new Promise((resolve) => window.setTimeout(resolve, 2500)),
+          ])
+          await win.destroy()
+        })
+      })
+      .catch(() => undefined)
+  }
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
+  unlistenClose?.()
 })
 </script>
 

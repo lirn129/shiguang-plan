@@ -144,6 +144,7 @@ export async function initPlan(): Promise<void> {
         state.authOpen = true
       } else {
         void syncNow()
+        startAutoSync()
       }
     }
   } catch (error) {
@@ -373,26 +374,66 @@ export function closeDayPanel(): void {
 }
 
 let syncTimer: number | undefined
+let syncPoll: number | undefined
 let syncing = false
+let syncAgain = false
+
+// 本地改动后尽快推送；同时轮询服务器，让另一台设备的改动自动出现
+const PUSH_DEBOUNCE = 500
+const PULL_INTERVAL = 20000
 
 function scheduleSync(): void {
   if (state.storageMode !== 'remote' || !state.session) return
   window.clearTimeout(syncTimer)
   syncTimer = window.setTimeout(() => {
     void syncNow()
-  }, 1200)
+  }, PUSH_DEBOUNCE)
+}
+
+export function startAutoSync(): void {
+  if (state.storageMode !== 'remote' || !state.session) return
+  if (syncPoll) window.clearInterval(syncPoll)
+  syncPoll = window.setInterval(() => {
+    if (state.storageMode !== 'remote' || !state.session || state.locked) return
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    void syncNow()
+  }, PULL_INTERVAL)
+}
+
+export function stopAutoSync(): void {
+  if (syncPoll) {
+    window.clearInterval(syncPoll)
+    syncPoll = undefined
+  }
+}
+
+function handleWake(): void {
+  if (state.storageMode !== 'remote' || !state.session || state.locked) return
+  void syncNow()
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('focus', handleWake)
+  window.addEventListener('online', handleWake)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') handleWake()
+  })
 }
 
 export async function syncNow(): Promise<void> {
-  if (!state.session || syncing) return
+  if (!state.session) return
   if (state.storageMode !== 'remote') return
+  if (syncing) {
+    syncAgain = true
+    return
+  }
   syncing = true
   state.syncStatus = 'syncing'
   state.syncMessage = ''
   try {
     const local = await exportSnapshot()
     const result = await syncWithServer(state.session.server, state.session.token, local)
-    if (result.pushed || result.replace) {
+    if (result.pushed || result.replace || result.localChanged) {
       await applySnapshot(result.snapshot, result.replace)
       await refresh()
     }
@@ -415,6 +456,10 @@ export async function syncNow(): Promise<void> {
     }
   } finally {
     syncing = false
+    if (syncAgain) {
+      syncAgain = false
+      window.setTimeout(() => void syncNow(), 200)
+    }
   }
 }
 
@@ -427,8 +472,10 @@ export function setStorageMode(mode: StorageMode): void {
       state.authOpen = true
     } else {
       void syncNow()
+      startAutoSync()
     }
   } else {
+    stopAutoSync()
     state.authOpen = false
     state.syncStatus = 'idle'
     state.syncMessage = ''
@@ -455,6 +502,7 @@ export async function loginRemote(server: string, username: string, password: st
   state.authOpen = false
   state.syncStatus = 'idle'
   await syncNow()
+  startAutoSync()
 }
 
 export async function registerRemote(server: string, username: string, password: string): Promise<void> {
@@ -472,6 +520,7 @@ export async function registerRemote(server: string, username: string, password:
   state.authOpen = false
   state.syncStatus = 'idle'
   await syncNow()
+  startAutoSync()
 }
 
 export function logoutRemote(): void {
@@ -480,6 +529,7 @@ export function logoutRemote(): void {
   state.syncStatus = 'idle'
   state.syncMessage = ''
   state.lastSyncAt = ''
+  stopAutoSync()
   state.syncSettingsOpen = false
   if (state.storageMode === 'remote') state.authOpen = true
 }
