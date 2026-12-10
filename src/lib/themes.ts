@@ -7,7 +7,7 @@ export interface ColorThemeOption {
   colors: [string, string]
 }
 
-export const DEFAULT_COLOR_THEME: ColorTheme = 'violet'
+export const DEFAULT_COLOR_THEME: ColorTheme = 'sunset'
 
 export const COLOR_THEMES: ColorThemeOption[] = [
   {
@@ -30,9 +30,9 @@ export const COLOR_THEMES: ColorThemeOption[] = [
   },
   {
     id: 'sunset',
-    name: '日落',
-    desc: '温暖橙霞',
-    colors: ['#c2410c', '#fbbf24'],
+    name: '暖橙',
+    desc: '明亮橘色',
+    colors: ['#ea580c', '#fbbf24'],
   },
   {
     id: 'sakura',
