@@ -31,6 +31,27 @@ fn repair_migration_line_endings(db_path: &StdPath) {
         (4, include_str!("../migrations/004_sync.sql")),
     ];
 
+    let sync_schema_present = |conn: &rusqlite::Connection| -> bool {
+        let has = |table: &str, column: &str| -> bool {
+            conn.prepare(&format!("PRAGMA table_info({table})"))
+                .and_then(|mut stmt| {
+                    let names = stmt
+                        .query_map([], |row| row.get::<_, String>(1))?
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(names.iter().any(|name| name == column))
+                })
+                .unwrap_or(false)
+        };
+        has("statuses", "uid")
+            && has("statuses", "updated_at")
+            && has("statuses", "deleted")
+            && has("todos", "uid")
+            && has("todos", "deleted")
+            && has("daily_notes", "deleted")
+    };
+
+    let schema_ready = sync_schema_present(&conn);
+
     for (version, sql) in migrations {
         let expected = Sha384::digest(sql.as_bytes()).to_vec();
         let crlf = sql.replace('\n', "\r\n");
@@ -43,7 +64,19 @@ fn repair_migration_line_endings(db_path: &StdPath) {
                 |row| row.get(0),
             )
             .ok();
-        let Some(stored) = stored else { continue };
+        let Some(stored) = stored else {
+            // 迁移记录缺失但同步字段已经存在：视为已生效，补一条记录
+            if *version == 4 && schema_ready {
+                let _ = conn.execute(
+                    "INSERT INTO _sqlx_migrations
+                       (version, description, success, checksum, execution_time)
+                     VALUES (?1, 'add_sync_fields', 1, ?2, 0)",
+                    rusqlite::params![version, expected],
+                );
+                eprintln!("[migrate] recorded already-applied migration {version}");
+            }
+            continue;
+        };
         if stored == expected {
             continue;
         }
@@ -53,6 +86,12 @@ fn repair_migration_line_endings(db_path: &StdPath) {
                 rusqlite::params![expected, version],
             );
             eprintln!("[migrate] normalized line endings for migration {version}");
+        } else if *version == 4 && schema_ready {
+            let _ = conn.execute(
+                "UPDATE _sqlx_migrations SET checksum = ?1 WHERE version = ?2",
+                rusqlite::params![expected, version],
+            );
+            eprintln!("[migrate] schema already present, refreshed checksum for migration {version}");
         } else {
             eprintln!("[migrate] checksum mismatch for migration {version} (not line endings)");
         }
