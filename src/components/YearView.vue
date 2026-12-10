@@ -96,8 +96,10 @@ function cellTitle(cell: MiniDay): string {
               today: cell.key === today,
               selected: cell.key === state.selectedDate,
             }"
-            :title="cellTitle(cell)"
-            @click="openDayTodo(cell.key)"
+            :title="cell.inMonth ? cellTitle(cell) : undefined"
+            :disabled="!cell.inMonth"
+            :aria-hidden="!cell.inMonth"
+            @click="cell.inMonth && openDayTodo(cell.key)"
           >
             <span class="d-num">{{ cell.day }}</span>
             <span v-if="cell.inMonth && cell.todos.length" class="dots">
@@ -300,6 +302,8 @@ function cellTitle(cell: MiniDay): string {
 }
 
 .outside {
+  pointer-events: none;
+  cursor: default;
   opacity: 0.28;
   pointer-events: none;
 }

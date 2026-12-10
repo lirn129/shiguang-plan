@@ -67,12 +67,13 @@ function visibleTodos(cell: DayView): Todo[] {
           today: cell.key === today,
           selected: cell.key === state.selectedDate,
         }"
-        role="button"
-        tabindex="0"
-        :title="cellTitle(cell)"
-        @click="openDayTodo(cell.key)"
-        @keydown.enter.prevent="openDayTodo(cell.key)"
-        @keydown.space.prevent="openDayTodo(cell.key)"
+        :role="cell.inMonth ? 'button' : undefined"
+        :tabindex="cell.inMonth ? 0 : -1"
+        :aria-hidden="!cell.inMonth"
+        :title="cell.inMonth ? cellTitle(cell) : undefined"
+        @click="cell.inMonth && openDayTodo(cell.key)"
+        @keydown.enter.prevent="cell.inMonth && openDayTodo(cell.key)"
+        @keydown.space.prevent="cell.inMonth && openDayTodo(cell.key)"
       >
         <div class="cell-head">
           <span class="date-num">{{ cell.day }}</span>
@@ -86,6 +87,7 @@ function visibleTodos(cell: DayView): Todo[] {
             <PencilLine :size="11" :stroke-width="1.9" />
           </button>
           <button
+            v-if="cell.inMonth"
             class="quick-add"
             title="添加待办"
             @click.stop="openDayTodo(cell.key)"
@@ -94,7 +96,7 @@ function visibleTodos(cell: DayView): Todo[] {
           </button>
         </div>
 
-        <div v-if="cell.todos.length" class="chips">
+        <div v-if="cell.inMonth && cell.todos.length" class="chips">
           <button
             v-for="todo in visibleTodos(cell)"
             :key="todo.id"
@@ -114,7 +116,7 @@ function visibleTodos(cell: DayView): Todo[] {
           </span>
         </div>
 
-        <span v-else-if="!cell.note" class="empty-hint">空闲</span>
+        <span v-else-if="cell.inMonth && !cell.note" class="empty-hint">空闲</span>
       </div>
     </div>
   </section>
@@ -201,6 +203,8 @@ function visibleTodos(cell: DayView): Todo[] {
 
 .day-cell.outside {
   opacity: 0.4;
+  pointer-events: none;
+  cursor: default;
   background: transparent;
   border-color: transparent;
   box-shadow: none;

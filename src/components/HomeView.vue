@@ -430,10 +430,12 @@ function openTodayNote(): void {
                     weekend: cell.weekend,
                     today: cell.key === today,
                   }"
-                  @click="openDayTodo(cell.key)"
+                  :disabled="!cell.inMonth"
+                  :aria-hidden="!cell.inMonth"
+                  @click="cell.inMonth && openDayTodo(cell.key)"
                 >
                   <span class="mini-num">{{ cell.day }}</span>
-                  <span v-if="cell.todos.length" class="mini-dots">
+                  <span v-if="cell.inMonth && cell.todos.length" class="mini-dots">
                     <i
                       v-for="todo in cell.todos.slice(0, 3)"
                       :key="todo.id"
