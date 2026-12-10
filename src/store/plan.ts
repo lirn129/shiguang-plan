@@ -442,7 +442,11 @@ export async function syncNow(): Promise<void> {
     saveSession(next)
     state.syncStatus = 'idle'
     state.lastSyncAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    state.syncMessage = result.pushed ? '已同步到服务器' : '已是最新'
+    state.syncMessage = result.pushed
+      ? '已同步到服务器'
+      : result.localChanged || result.replace
+        ? '已获取服务器更新'
+        : '已是最新'
   } catch (error) {
     if (error instanceof AuthExpiredError) {
       clearSession()
@@ -683,7 +687,12 @@ export async function importDataFromText(text: string): Promise<void> {
   requestConfirm(
     {
       title: '导入备份',
-      message: `将导入 ${backup.statuses.length} 个状态、${todoCount} 条待办、${noteCount} 篇记事，并覆盖当前全部数据。此操作无法撤销。`,
+      message:
+        `将导入 ${backup.statuses.length} 个状态、${todoCount} 条待办、${noteCount} 篇记事，并覆盖当前全部数据。` +
+        (state.storageMode === 'remote'
+          ? '当前开启了远程同步，导入后这些数据会与云端合并，可能出现重复；建议先切换到「仅本机」再导入。'
+          : '') +
+        '此操作无法撤销。',
       confirmText: '覆盖导入',
     },
     () => {

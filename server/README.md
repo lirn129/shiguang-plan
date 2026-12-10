@@ -42,6 +42,7 @@ docker run -d --name shiguang-server \
 | `SHIGUANG_DB` | `shiguang.db` | SQLite 文件路径 |
 | `SHIGUANG_SECRET` | 自动生成 | JWT 签名密钥；不设置时生成到 `secret.key` |
 | `SHIGUANG_SECRET_FILE` | 与数据库同目录的 `secret.key` | 密钥文件路径 |
+| `SHIGUANG_ALLOW_REGISTER` | `1` | 设为 `0` 关闭开放注册，仅保留登录 |
 
 > `secret.key` 和数据库都需要备份，丢失密钥会导致所有人需要重新登录。
 
@@ -76,6 +77,13 @@ docker run -d --name shiguang-server \
   "notes": [{ "date": "2026-12-08", "content": "今天…", "updatedAt": "...", "deleted": false }]
 }
 ```
+
+## 安全限制
+
+- 登录按用户名限流：5 分钟内最多 10 次，超出返回 429
+- 注册按用户名限流：10 分钟内最多 5 次
+- 设置 `SHIGUANG_ALLOW_REGISTER=0` 可关闭开放注册
+- 数据接口请求体上限 8 MB
 
 ## 部署建议
 

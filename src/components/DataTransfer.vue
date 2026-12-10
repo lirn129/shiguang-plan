@@ -126,6 +126,10 @@ async function handleFileChange(event: Event): Promise<void> {
               启动密码和主题偏好保存在本机设置中，不包含在备份文件里。
             </p>
 
+            <p v-if="state.storageMode === 'remote'" class="transfer-warning">
+              当前是远程同步模式：导入的数据会和云端数据合并，可能产生重复。建议先在「账号与同步」切换到「仅本机」再导入。
+            </p>
+
             <input
               ref="fileInput"
               class="file-input"
@@ -305,6 +309,16 @@ async function handleFileChange(event: Event): Promise<void> {
 .action-arrow {
   flex: none;
   color: var(--text-3);
+}
+
+.transfer-warning {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--accent-text);
+  background: var(--accent-soft);
 }
 
 .transfer-hint {

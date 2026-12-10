@@ -183,6 +183,7 @@ async function runSync(): Promise<void> {
                 </div>
                 <p class="section-hint">
                   本地会保留缓存，断网时可以继续使用；恢复网络后自动合并两边的新改动。
+                  多设备按各自的设备时间判断新旧，建议开启系统自动校时，避免时间偏差导致覆盖。
                 </p>
               </section>
 
