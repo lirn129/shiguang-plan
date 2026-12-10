@@ -32,6 +32,8 @@ import {
   state,
 } from '../store/plan'
 
+const version = __APP_VERSION__
+
 const isHome = computed(() => state.view === 'home')
 const isMonth = computed(() => state.view === 'month')
 const isWeek = computed(() => state.view === 'week')
@@ -96,7 +98,7 @@ const periodSub = computed(() => {
         <CalendarDays :size="20" :stroke-width="1.9" />
       </div>
       <div class="brand-text">
-        <h1>时光计划</h1>
+        <h1>时光计划 <span class="brand-version">v{{ version }}</span></h1>
         <p>PLAN · 记事与待办</p>
       </div>
     </button>
@@ -280,6 +282,19 @@ const periodSub = computed(() => {
 
 .brand-text {
   min-width: 0;
+}
+
+.brand-version {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text-3);
+  background: var(--surface-2);
+  vertical-align: 2px;
 }
 
 .brand-text h1 {

@@ -2,6 +2,12 @@ use tauri_plugin_sql::{Migration, MigrationKind};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WebKitGTK 在 Wayland/XWayland 下的 DMA-BUF 合成会导致重绘闪烁，启用官方回退渲染
+    #[cfg(target_os = "linux")]
+    unsafe {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     let migrations = vec![
         Migration {
             version: 1,
