@@ -248,8 +248,7 @@ const periodSub = computed(() => {
   height: var(--header-h);
   padding: 0 24px;
   border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--bg) 55%, transparent);
-  backdrop-filter: blur(18px) saturate(1.3);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
   z-index: 10;
 }
 

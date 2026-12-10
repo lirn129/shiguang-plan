@@ -34,7 +34,6 @@ import { cancelConfirm, resolveConfirm, state } from '../store/plan'
   place-items: center;
   padding: 22px;
   background: var(--scrim);
-  backdrop-filter: blur(6px);
 }
 
 .dialog {

@@ -254,7 +254,6 @@ function clearQuery(): void {
   place-items: start center;
   padding: 8vh 22px 22px;
   background: var(--scrim);
-  backdrop-filter: blur(6px);
 }
 
 .search-dialog {

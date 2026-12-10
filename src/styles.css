@@ -338,7 +338,6 @@ textarea {
   position: fixed;
   inset: 0;
   background: var(--scrim);
-  backdrop-filter: blur(2px);
 }
 
 .view-enter-active,

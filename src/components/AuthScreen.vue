@@ -164,9 +164,8 @@ function useLocal(): void {
   padding: 32px 34px 24px;
   border-radius: 24px;
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-solid) 92%, transparent);
+  background: color-mix(in srgb, var(--surface-solid) 96%, transparent);
   box-shadow: var(--shadow-pop);
-  backdrop-filter: blur(20px) saturate(1.2);
   text-align: center;
 }
 

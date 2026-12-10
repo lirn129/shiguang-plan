@@ -300,7 +300,6 @@ onUnmounted(() => {
   background: var(--surface-solid);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-float);
-  backdrop-filter: blur(14px);
 }
 
 @media (max-width: 720px) {

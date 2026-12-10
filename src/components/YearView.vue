@@ -156,9 +156,8 @@ function cellTitle(cell: MiniDay): string {
   padding: clamp(7px, 1vh, 11px) clamp(9px, 1.1vw, 13px);
   border-radius: 17px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface-solid) 94%, transparent);
   box-shadow: var(--shadow-card);
-  backdrop-filter: blur(12px);
   animation: cardIn 0.5s var(--ease-out) both;
   transition: transform 0.28s var(--ease-out), box-shadow 0.28s var(--ease-soft),
     border-color 0.28s var(--ease-soft), background-color 0.28s var(--ease-soft);

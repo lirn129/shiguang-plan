@@ -336,9 +336,8 @@ onBeforeUnmount(flushNote)
   width: min(372px, calc(100vw - 28px));
   border-radius: 20px;
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-solid) 92%, transparent);
+  background: color-mix(in srgb, var(--surface-solid) 96%, transparent);
   box-shadow: var(--shadow-pop);
-  backdrop-filter: blur(20px) saturate(1.2);
   overflow: hidden;
 }
 

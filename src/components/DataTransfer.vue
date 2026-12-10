@@ -149,7 +149,6 @@ async function handleFileChange(event: Event): Promise<void> {
   place-items: center;
   padding: 22px;
   background: var(--scrim);
-  backdrop-filter: blur(6px);
 }
 
 .dialog {

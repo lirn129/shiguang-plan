@@ -84,9 +84,8 @@ async function submit(): Promise<void> {
   padding: 38px 34px 26px;
   border-radius: 24px;
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface-solid) 88%, transparent);
+  background: color-mix(in srgb, var(--surface-solid) 95%, transparent);
   box-shadow: var(--shadow-pop);
-  backdrop-filter: blur(20px) saturate(1.2);
   text-align: center;
   animation: lockIn 0.5s var(--ease-out) both;
 }

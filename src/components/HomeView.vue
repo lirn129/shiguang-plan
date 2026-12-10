@@ -725,9 +725,8 @@ function openTodayNote(): void {
   min-height: 0;
   border-radius: 20px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface-solid) 94%, transparent);
   box-shadow: var(--shadow-card);
-  backdrop-filter: blur(12px);
   overflow: hidden;
   animation: panelIn 0.45s var(--ease-out) both;
 }
