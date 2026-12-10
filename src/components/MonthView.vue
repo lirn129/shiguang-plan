@@ -191,14 +191,12 @@ function visibleTodos(cell: DayView): Todo[] {
   overflow: hidden;
   text-align: left;
   cursor: pointer;
-  transition: transform 0.2s var(--ease-out), border-color 0.2s var(--ease-soft),
-    box-shadow 0.24s var(--ease-soft), background-color 0.24s var(--ease-soft);
+  transition: border-color 0.18s var(--ease-soft), background-color 0.18s var(--ease-soft);
 }
 
 .day-cell:hover {
-  transform: translateY(-1px);
   border-color: var(--border-strong);
-  box-shadow: var(--shadow-float);
+  background: var(--surface-2);
 }
 
 .day-cell.outside {
@@ -333,12 +331,11 @@ function visibleTodos(cell: DayView): Todo[] {
   text-align: left;
   overflow: hidden;
   animation: chipIn 0.28s var(--ease-out) both;
-  transition: background-color 0.16s var(--ease-soft), transform 0.16s var(--ease-out);
+  transition: background-color 0.16s var(--ease-soft);
 }
 
 .chip:hover {
   background: color-mix(in srgb, var(--chip) 24%, transparent);
-  transform: translateX(1px);
 }
 
 .chip-bar {

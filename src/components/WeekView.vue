@@ -226,13 +226,12 @@ function toggleTodo(todo: Todo): void {
   box-shadow: var(--shadow-card);
   overflow: hidden;
   cursor: pointer;
-  transition: transform 0.2s var(--ease-out), border-color 0.2s var(--ease-soft),
-    box-shadow 0.24s var(--ease-soft);
+  transition: border-color 0.18s var(--ease-soft), background-color 0.18s var(--ease-soft);
 }
 
 .week-col:hover {
   border-color: var(--border-strong);
-  transform: translateY(-1px);
+  background: var(--surface-2);
 }
 
 .week-col.today {

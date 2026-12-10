@@ -908,14 +908,12 @@ function openTodayNote(): void {
   border: 1px dashed var(--border-strong);
   background: transparent;
   text-align: left;
-  transition: border-color 0.18s var(--ease-soft), background-color 0.18s var(--ease-soft),
-    transform 0.18s var(--ease-out);
+  transition: border-color 0.18s var(--ease-soft), background-color 0.18s var(--ease-soft);
 }
 
 .today-note:hover {
   border-color: var(--accent);
   background: var(--accent-soft);
-  transform: translateY(-1px);
 }
 
 .today-note.filled {
@@ -1103,12 +1101,11 @@ function openTodayNote(): void {
   border-radius: 8px;
   text-align: left;
   background: color-mix(in srgb, var(--c) 9%, transparent);
-  transition: background-color 0.16s var(--ease-soft), transform 0.16s var(--ease-out);
+  transition: background-color 0.16s var(--ease-soft);
 }
 
 .up-item:hover {
   background: color-mix(in srgb, var(--c) 18%, transparent);
-  transform: translateX(1px);
 }
 
 .up-dot {
@@ -1339,12 +1336,12 @@ function openTodayNote(): void {
   border: 1px solid var(--border);
   background: var(--surface-2);
   text-align: left;
-  transition: transform 0.2s var(--ease-out), border-color 0.2s var(--ease-soft);
+  transition: border-color 0.2s var(--ease-soft), background-color 0.2s var(--ease-soft);
 }
 
 .note-item:hover {
-  transform: translateY(-1px);
   border-color: var(--border-strong);
+  background: var(--surface-3);
 }
 
 .note-icon {

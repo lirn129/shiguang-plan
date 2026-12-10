@@ -159,8 +159,7 @@ function cellTitle(cell: MiniDay): string {
   background: color-mix(in srgb, var(--surface-solid) 94%, transparent);
   box-shadow: var(--shadow-card);
   animation: cardIn 0.5s var(--ease-out) both;
-  transition: transform 0.28s var(--ease-out), box-shadow 0.28s var(--ease-soft),
-    border-color 0.28s var(--ease-soft), background-color 0.28s var(--ease-soft);
+  transition: border-color 0.2s var(--ease-soft), background-color 0.2s var(--ease-soft);
 }
 
 .month-card::after {
@@ -179,9 +178,8 @@ function cellTitle(cell: MiniDay): string {
 }
 
 .month-card:hover {
-  transform: translateY(-2px);
   border-color: var(--border-strong);
-  box-shadow: var(--shadow-float);
+  background: var(--surface-2);
 }
 
 .month-card:hover::after {

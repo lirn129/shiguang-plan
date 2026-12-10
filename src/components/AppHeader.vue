@@ -500,14 +500,11 @@ const periodSub = computed(() => {
   border-radius: 12px;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
   box-shadow: 0 10px 24px -12px var(--accent);
-  transition: transform 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out),
-    filter 0.2s var(--ease-soft);
+  transition: box-shadow 0.2s var(--ease-out);
 }
 
 .add-group:hover {
-  transform: translateY(-1px);
   box-shadow: 0 16px 30px -14px var(--accent);
-  filter: saturate(1.08);
 }
 
 .add-group .add-btn {
