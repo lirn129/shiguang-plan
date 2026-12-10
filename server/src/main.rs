@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
@@ -10,7 +11,7 @@ use argon2::{
     Argon2,
 };
 use axum::{
-    extract::{State},
+    extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -25,6 +26,32 @@ use tower_http::cors::{Any, CorsLayer};
 struct AppState {
     db: std::sync::Mutex<Connection>,
     secret: String,
+    limiter: RateLimiter,
+    allow_register: bool,
+}
+
+struct RateLimiter {
+    inner: std::sync::Mutex<HashMap<String, (i64, u32)>>,
+}
+
+impl RateLimiter {
+    fn new() -> Self {
+        Self { inner: std::sync::Mutex::new(HashMap::new()) }
+    }
+
+    fn allow(&self, key: &str, limit: u32, window_secs: i64) -> bool {
+        let now = now_ts();
+        let mut map = self.inner.lock().unwrap();
+        if map.len() > 5000 {
+            map.retain(|_, (start, _)| now - *start < 3600);
+        }
+        let entry = map.entry(key.to_string()).or_insert((now, 0));
+        if now - entry.0 >= window_secs {
+            *entry = (now, 0);
+        }
+        entry.1 += 1;
+        entry.1 <= limit
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -120,8 +147,14 @@ async fn register(
     State(state): State<Arc<AppState>>,
     Json(input): Json<AuthInput>,
 ) -> Result<Json<Value>, Response> {
+    if !state.allow_register {
+        return Err(err(StatusCode::FORBIDDEN, "当前服务器已关闭注册"));
+    }
     validate(&input.username, &input.password)?;
     let username = input.username.trim().to_string();
+    if !state.limiter.allow(&format!("reg:{}", username.to_lowercase()), 5, 600) {
+        return Err(err(StatusCode::TOO_MANY_REQUESTS, "注册过于频繁，请稍后再试"));
+    }
     let hash = hash_password(&input.password)?;
     let db = state.db.lock().unwrap();
     let exists: Option<i64> = db
@@ -151,6 +184,9 @@ async fn login(
     Json(input): Json<AuthInput>,
 ) -> Result<Json<Value>, Response> {
     let username = input.username.trim().to_string();
+    if !state.limiter.allow(&format!("login:{}", username.to_lowercase()), 10, 300) {
+        return Err(err(StatusCode::TOO_MANY_REQUESTS, "尝试次数过多，请稍后再试"));
+    }
     let db = state.db.lock().unwrap();
     let row: Option<(i64, String)> = db
         .query_row(
@@ -292,8 +328,16 @@ async fn main() {
             p
         });
     let secret = std::env::var("SHIGUANG_SECRET").unwrap_or_else(|_| load_secret(&secret_path));
+    let allow_register = std::env::var("SHIGUANG_ALLOW_REGISTER")
+        .map(|value| !(value == "0" || value.eq_ignore_ascii_case("false")))
+        .unwrap_or(true);
     let conn = init_db(&db_path).expect("无法打开数据库");
-    let state = Arc::new(AppState { db: std::sync::Mutex::new(conn), secret });
+    let state = Arc::new(AppState {
+        db: std::sync::Mutex::new(conn),
+        secret,
+        limiter: RateLimiter::new(),
+        allow_register,
+    });
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -306,11 +350,13 @@ async fn main() {
         .route("/api/login", post(login))
         .route("/api/me", get(me))
         .route("/api/data", get(get_data).put(put_data))
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(cors)
         .with_state(state);
 
     println!("时光计划同步服务已启动: http://{}", bind);
     println!("数据库: {}", db_path.display());
+    println!("开放注册: {}", if allow_register { "是" } else { "否" });
     let listener = tokio::net::TcpListener::bind(bind).await.expect("端口监听失败");
     axum::serve(listener, app).await.expect("服务运行失败");
 }
