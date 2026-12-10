@@ -100,12 +100,6 @@ onUnmounted(() => {
 
 <template>
   <div class="app-shell">
-    <div class="ambient" aria-hidden="true">
-      <span class="orb orb-a"></span>
-      <span class="orb orb-b"></span>
-      <span class="orb orb-c"></span>
-    </div>
-
     <div v-if="!state.ready" class="boot-screen">
       <div class="boot-logo"><CalendarDays :size="24" :stroke-width="1.8" /></div>
       <p>正在展开你的时光…</p>
@@ -159,58 +153,30 @@ onUnmounted(() => {
   isolation: isolate;
 }
 
-.ambient {
+/* 静态柔光背景：不用 filter/backdrop-filter，避免 WebKit 每次重绘都重新合成模糊层 */
+.app-shell::before {
+  content: "";
   position: fixed;
   inset: 0;
   z-index: -1;
-  overflow: hidden;
   pointer-events: none;
-}
-
-.orb {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(90px);
-  opacity: 0.5;
-  animation: drift 24s var(--ease-soft) infinite alternate;
-}
-
-.orb-a {
-  top: -18%;
-  left: -8%;
-  width: 46vw;
-  height: 46vw;
-  background: radial-gradient(circle, var(--accent) 0%, transparent 66%);
-  opacity: 0.16;
-}
-
-.orb-b {
-  top: 38%;
-  right: -14%;
-  width: 44vw;
-  height: 44vw;
-  background: radial-gradient(circle, var(--accent-2) 0%, transparent 68%);
-  opacity: 0.13;
-  animation-delay: -8s;
-}
-
-.orb-c {
-  bottom: -24%;
-  left: 28%;
-  width: 38vw;
-  height: 38vw;
-  background: radial-gradient(circle, var(--rose) 0%, transparent 70%);
-  opacity: 0.06;
-  animation-delay: -14s;
-}
-
-@keyframes drift {
-  from {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    transform: translate3d(3vw, 2vh, 0) scale(1.08);
-  }
+  background:
+    radial-gradient(
+      52vw 52vw at -6% -12%,
+      color-mix(in srgb, var(--accent) 18%, transparent) 0%,
+      transparent 66%
+    ),
+    radial-gradient(
+      48vw 48vw at 104% 64%,
+      color-mix(in srgb, var(--accent-2) 15%, transparent) 0%,
+      transparent 68%
+    ),
+    radial-gradient(
+      42vw 42vw at 34% 112%,
+      color-mix(in srgb, var(--rose) 9%, transparent) 0%,
+      transparent 70%
+    ),
+    var(--bg);
 }
 
 .app-main {
