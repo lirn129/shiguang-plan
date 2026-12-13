@@ -26,3 +26,6 @@ keystore.properties
 
 # Captures
 captures/
+
+# Local built APK output
+dist/
