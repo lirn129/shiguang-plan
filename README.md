@@ -1,6 +1,6 @@
 # 时光计划
 
-轻盈的个人记事与待办应用，基于 **Vue 3 + Tauri 2 + SQLite**，界面简洁，支持深浅色主题与细腻动画。
+轻盈的个人记事与待办应用。桌面版基于 **Vue 3 + Tauri 2 + SQLite**，并提供原生 **Android 客户端（Kotlin + Jetpack Compose）**，界面简洁，支持深浅色主题与细腻动画。
 
 当前版本：**0.4.0**
 
@@ -44,9 +44,21 @@ npm run dev
 npm run tauri build
 ```
 
+## Android 客户端
+
+`android/` 目录是原生 Android 客户端，使用 Kotlin + Jetpack Compose 实现，功能与桌面版对齐（记事、待办、周/月/年视图、搜索、主题、启动密码、备份导入导出、账号同步）。
+
+```bash
+cd android
+./gradlew assembleDebug
+```
+
+APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。详见 [android/README.md](android/README.md)。
+
 ## 数据位置
 
 - Windows：`%APPDATA%\cc.limy.plan\plan.db`
+- Android：应用内部 SQLite 数据库 `plan.db`（不依赖外部存储）
 - 数据库迁移：`src-tauri/migrations/`
 
 ## 远程同步服务端
@@ -69,4 +81,5 @@ src/
   store/        全局状态与动作
 src-tauri/      Tauri 配置、Rust 入口、SQLite 迁移
 server/         同步服务端（账号、数据快照、Dockerfile）
+android/        原生 Android 客户端（Kotlin + Jetpack Compose）
 ```

@@ -1,0 +1,28 @@
+# Gradle
+.gradle/
+build/
+**/build/
+.kotlin/
+
+# Local configuration
+local.properties
+local.properties.*
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Signing material
+*.jks
+*.keystore
+keystore.properties
+
+# Captures
+captures/
