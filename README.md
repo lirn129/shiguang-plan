@@ -4,6 +4,8 @@
 
 当前版本：**0.4.1**
 
+源码：https://github.com/lirn129/shiguang-plan
+
 ## 功能
 
 - **每日记事**：每一天都是一页记事本，自由书写并自动保存
@@ -83,3 +85,7 @@ src-tauri/      Tauri 配置、Rust 入口、SQLite 迁移
 server/         同步服务端（账号、数据快照、Dockerfile）
 android/        原生 Android 客户端（Kotlin + Jetpack Compose）
 ```
+
+## 开源协议
+
+本项目采用 [MIT License](LICENSE)。

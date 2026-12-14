@@ -4,6 +4,7 @@ version = "0.4.1"
 description = "时光计划 - 轻盈的个人记事与待办应用"
 authors = ["limy"]
 edition = "2024"
+license = "MIT"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
