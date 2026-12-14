@@ -92,6 +92,7 @@ fun MonthScreen(vm: AppViewModel, state: UiState) {
                             isToday = date == today,
                             state = state,
                             onClick = { vm.openDay(date) },
+                            onClickNote = { vm.openDay(date, "note") },
                         )
                     }
                 }
@@ -113,10 +114,12 @@ private fun MonthCell(
     isToday: Boolean,
     state: UiState,
     onClick: () -> Unit,
+    onClickNote: () -> Unit,
 ) {
     val key = date.toString()
     val todos = state.todos.filter { it.date == key }
-    val hasNote = state.notes[key]?.isNotBlank() == true
+    val noteText = state.notes[key].orEmpty().trim()
+    val hasNote = noteText.isNotBlank()
     val shape = RoundedCornerShape(12.dp)
     Box(
         modifier
@@ -171,6 +174,18 @@ private fun MonthCell(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            } else if (inMonth && hasNote) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    noteText.replace(Regex("\\s+"), " "),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onClickNote),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 10.sp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         if (inMonth && hasNote) {
