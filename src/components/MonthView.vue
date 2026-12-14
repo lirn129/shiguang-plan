@@ -15,16 +15,21 @@ import { openDayNote, openDayTodo, state, todoColor, todosFor } from '../store/p
 interface DayView extends DayCell {
   todos: Todo[]
   note: boolean
+  noteText: string
 }
 
 const today = todayKey()
 
 const cells = computed<DayView[]>(() =>
-  monthGrid(state.year, state.month).map((cell) => ({
-    ...cell,
-    todos: todosFor(cell.key),
-    note: Boolean(state.notes[cell.key]?.trim()),
-  })),
+  monthGrid(state.year, state.month).map((cell) => {
+    const noteText = state.notes[cell.key]?.trim() ?? ''
+    return {
+      ...cell,
+      todos: todosFor(cell.key),
+      note: Boolean(noteText),
+      noteText,
+    }
+  }),
 )
 
 const monthTodos = computed(() => cells.value.reduce((total, cell) => total + cell.todos.length, 0))
@@ -33,12 +38,19 @@ function cellTitle(cell: DayView): string {
   const date = `${yearOf(cell.key)}年${monthOf(cell.key)}月${cell.day}日`
   const parts = [date]
   if (cell.todos.length) parts.push(`${cell.todos.length} 项待办`)
-  if (cell.note) parts.push('有记事')
+  if (cell.note) {
+    const summary = noteSummary(cell)
+    parts.push(`记事：${summary.length > 50 ? `${summary.slice(0, 50)}…` : summary}`)
+  }
   return parts.join(' · ')
 }
 
 function visibleTodos(cell: DayView): Todo[] {
   return cell.todos.slice(0, 3)
+}
+
+function noteSummary(cell: DayView): string {
+  return cell.noteText.replace(/\s+/g, ' ')
 }
 </script>
 
@@ -116,7 +128,17 @@ function visibleTodos(cell: DayView): Todo[] {
           </span>
         </div>
 
-        <span v-else-if="cell.inMonth && !cell.note" class="empty-hint">空闲</span>
+        <button
+          v-else-if="cell.inMonth && cell.note"
+          class="note-preview"
+          :title="noteSummary(cell)"
+          @click.stop="openDayNote(cell.key)"
+        >
+          <PencilLine class="note-preview-icon" :size="11" :stroke-width="1.9" />
+          <span class="note-preview-text">{{ noteSummary(cell) }}</span>
+        </button>
+
+        <span v-else-if="cell.inMonth" class="empty-hint">空闲</span>
       </div>
     </div>
   </section>
@@ -388,6 +410,43 @@ function visibleTodos(cell: DayView): Todo[] {
   color: var(--text-3);
 }
 
+.note-preview {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 4px 6px;
+  min-height: 0;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.35;
+  text-align: left;
+  overflow: hidden;
+  transition: background-color 0.16s var(--ease-soft), color 0.16s var(--ease-soft);
+}
+
+.note-preview:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.note-preview-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent-text);
+}
+
+.note-preview-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-width: 0;
+  word-break: break-word;
+}
+
 .empty-hint {
   margin-top: 6px;
   padding-left: 3px;
@@ -434,6 +493,11 @@ function visibleTodos(cell: DayView): Todo[] {
   .chip {
     font-size: 11px;
     padding-left: 9px;
+  }
+
+  .note-preview {
+    padding: 3px 5px;
+    font-size: 11px;
   }
 
   .date-num {
