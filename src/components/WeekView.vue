@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, PencilLine, Plus } from '@lucide/vue'
+import { Check, Plus } from '@lucide/vue'
 import {
   addDaysKey,
   dayOf,
@@ -10,7 +10,6 @@ import {
 } from '../lib/date'
 import type { Todo } from '../types'
 import {
-  openDayNote,
   openDayTodo,
   selectDate,
   setTodoDone,
@@ -29,14 +28,12 @@ interface WeekDay {
   isToday: boolean
   isWeekend: boolean
   todos: Todo[]
-  note: string
 }
 
 const days = computed<WeekDay[]>(() => {
   const list: WeekDay[] = []
   for (let index = 0; index < 7; index += 1) {
     const key = addDaysKey(state.weekStart, index)
-    const note = state.notes[key] ?? ''
     list.push({
       key,
       day: dayOf(key),
@@ -45,7 +42,6 @@ const days = computed<WeekDay[]>(() => {
       isToday: key === today,
       isWeekend: index >= 5,
       todos: todosFor(key),
-      note: note.replace(/\s+/g, ' ').trim(),
     })
   }
   return list
@@ -55,7 +51,6 @@ const weekTodos = computed(() => days.value.reduce((total, day) => total + day.t
 const weekDone = computed(() =>
   days.value.reduce((total, day) => total + day.todos.filter((todo) => todo.done).length, 0),
 )
-const weekNotes = computed(() => days.value.filter((day) => day.note).length)
 
 const rangeLabel = computed(() => {
   const first = days.value[0]
@@ -77,8 +72,6 @@ function toggleTodo(todo: Todo): void {
         <span><b>{{ weekTodos }}</b> 项待办</span>
         <span class="bar-dot"></span>
         <span><b>{{ weekDone }}</b> 已完成</span>
-        <span class="bar-dot"></span>
-        <span><b>{{ weekNotes }}</b> 篇记事</span>
       </div>
       <span class="week-hint">点击某一天查看详情</span>
     </div>
@@ -130,17 +123,7 @@ function toggleTodo(todo: Todo): void {
           </button>
 
           <button
-            v-if="day.note"
-            class="wk-note"
-            title="打开当日记事"
-            @click.stop="openDayNote(day.key)"
-          >
-            <PencilLine :size="11" :stroke-width="2" />
-            <span>{{ day.note }}</span>
-          </button>
-
-          <button
-            v-if="!day.todos.length && !day.note"
+            v-if="!day.todos.length"
             class="wk-empty"
             @click.stop="openDayTodo(day.key)"
           >

@@ -20,7 +20,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const exporting = ref(false)
 
 const todoCount = computed(() => state.todos.length)
-const noteCount = computed(() => Object.keys(state.notes).length)
+const noteCount = computed(() => state.notes.length)
 const statusCount = computed(() => state.statuses.length)
 
 watch(
@@ -122,7 +122,7 @@ async function handleFileChange(event: Event): Promise<void> {
             </button>
 
             <p class="transfer-hint">
-              备份包含待办、记事和状态颜色。导入会覆盖当前全部数据，操作前会再次确认。
+              备份包含待办、记事、记事分类、标签和状态颜色，并兼容旧版每日记事备份。导入会覆盖当前全部数据，操作前会再次确认。
               启动密码和主题偏好保存在本机设置中，不包含在备份文件里。
             </p>
 

@@ -29,9 +29,6 @@ fun YearScreen(vm: AppViewModel, state: UiState) {
         state.todos.any {
             val d = runCatching { LocalDate.parse(it.date) }.getOrNull()
             d != null && d.year == year && d.monthValue == month
-        } || state.notes.keys.any {
-            val d = runCatching { LocalDate.parse(it) }.getOrNull()
-            d != null && d.year == year && d.monthValue == month
         }
     }
     Column(
@@ -112,7 +109,6 @@ private fun MonthMiniCard(year: Int, month: Int, state: UiState, onClick: () -> 
                         val inMonth = date.monthValue == month
                         val key = date.toString()
                         val todos = state.todos.filter { it.date == key && !it.done }
-                        val note = state.notes[key]?.isNotBlank() == true
                         val isToday = date == today
                         Box(
                             Modifier
@@ -141,13 +137,6 @@ private fun MonthMiniCard(year: Int, month: Int, state: UiState, onClick: () -> 
                                                 .size(3.dp)
                                                 .clip(CircleShape)
                                                 .background(color)
-                                        )
-                                    } else if (note) {
-                                        Box(
-                                            Modifier
-                                                .size(3.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
                                         )
                                     } else {
                                         Spacer(Modifier.height(3.dp))

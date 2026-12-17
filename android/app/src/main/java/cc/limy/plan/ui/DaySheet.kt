@@ -32,30 +32,11 @@ import java.time.LocalDate
 fun DaySheet(vm: AppViewModel, state: UiState, dateKey: String) {
     val date = runCatching { LocalDate.parse(dateKey) }.getOrNull() ?: return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var tab by remember(dateKey, state.dayTab) {
-        mutableIntStateOf(if (state.dayTab == "note") 1 else 0)
-    }
     val todos = state.todos.filter { it.date == dateKey }
         .sortedWith(compareBy({ it.done }, { it.sortOrder }))
-    val initialNote = state.notes[dateKey].orEmpty()
-    var noteText by remember(dateKey) { mutableStateOf(initialNote) }
-    var noteSaved by remember(dateKey) { mutableStateOf(if (initialNote.isBlank()) "自动保存" else "已保存") }
     var todoTitle by remember(dateKey) { mutableStateOf("") }
 
-    LaunchedEffect(noteText) {
-        if (noteText != (state.notes[dateKey].orEmpty())) {
-            kotlinx.coroutines.delay(600)
-            vm.saveNote(dateKey, noteText)
-            noteSaved = "已保存"
-        }
-    }
-
-    val close: () -> Unit = {
-        if (tab == 1 && noteText != state.notes[dateKey].orEmpty()) {
-            vm.saveNote(dateKey, noteText)
-        }
-        vm.closeDay()
-    }
+    val close: () -> Unit = { vm.closeDay() }
 
     ModalBottomSheet(
         onDismissRequest = close,
@@ -66,6 +47,7 @@ fun DaySheet(vm: AppViewModel, state: UiState, dateKey: String) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 24.dp),
         ) {
@@ -95,77 +77,61 @@ fun DaySheet(vm: AppViewModel, state: UiState, dateKey: String) {
                     Icon(Icons.Rounded.Close, contentDescription = "关闭")
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surface) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("待办 ${todos.size}") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("记事") })
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "待办 ${todos.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "${todos.count { !it.done }} 项未完成",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Spacer(Modifier.height(10.dp))
-            if (tab == 0) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = todoTitle,
-                        onValueChange = { todoTitle = it },
-                        modifier = Modifier.weight(1f),
-                        placeholder = { Text("添加一条待办，回车保存…") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = {
-                            vm.addTodo(dateKey, todoTitle, state.statuses.firstOrNull()?.id)
-                            todoTitle = ""
-                        }),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    FilledIconButton(
-                        onClick = {
-                            vm.addTodo(dateKey, todoTitle, state.statuses.firstOrNull()?.id)
-                            todoTitle = ""
-                        },
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "添加")
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                if (todos.isEmpty()) {
-                    Text(
-                        "这一天还没有待办，在上方输入一条吧。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 18.dp),
-                    )
-                } else {
-                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                        items(todos, key = { it.id }) { todo ->
-                            DayTodoRow(vm, state, todo)
-                        }
-                    }
-                }
-            } else {
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
-                    value = noteText,
-                    onValueChange = { noteText = it; noteSaved = "保存中…" },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 220.dp, max = 360.dp),
-                    placeholder = { Text("写给今天，写给自己…") },
-                    shape = RoundedCornerShape(14.dp),
+                    value = todoTitle,
+                    onValueChange = { todoTitle = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("添加一条待办，回车保存…") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        vm.addTodo(dateKey, todoTitle, state.statuses.firstOrNull()?.id)
+                        todoTitle = ""
+                    }),
                 )
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Spacer(Modifier.width(8.dp))
+                FilledIconButton(
+                    onClick = {
+                        vm.addTodo(dateKey, todoTitle, state.statuses.firstOrNull()?.id)
+                        todoTitle = ""
+                    },
+                    modifier = Modifier.size(48.dp),
                 ) {
-                    Text(
-                        "${noteText.length} 字",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        noteSaved,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Icon(Icons.Rounded.Add, contentDescription = "添加")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (todos.isEmpty()) {
+                Text(
+                    "这一天还没有待办，在上方输入一条吧。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 18.dp),
+                )
+            } else {
+                LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                    items(todos, key = { it.id }) { todo ->
+                        DayTodoRow(vm, state, todo)
+                    }
                 }
             }
         }

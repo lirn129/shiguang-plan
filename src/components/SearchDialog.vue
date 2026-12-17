@@ -4,9 +4,10 @@ import { Search, X } from '@lucide/vue'
 import { dayOf, monthOf, weekdayCn, yearOf } from '../lib/date'
 import type { Todo } from '../types'
 import {
+  categoryById,
   closeSearch,
-  openDayNote,
   openDayTodo,
+  openNote,
   state,
   statusById,
   todoColor,
@@ -15,10 +16,11 @@ import {
 interface SearchItem {
   key: string
   type: 'todo' | 'note'
-  date: string
+  meta: string
   title: string
   snippet: string
   todo?: Todo
+  noteId?: number
 }
 
 const query = ref('')
@@ -53,30 +55,45 @@ const results = computed<SearchItem[]>(() => {
   if (!keyword) return []
   const items: SearchItem[] = []
 
+  const todoItems: SearchItem[] = []
   for (const todo of state.todos) {
     if (!todo.title.toLowerCase().includes(keyword)) continue
-    items.push({
+    todoItems.push({
       key: `todo-${todo.id}`,
       type: 'todo',
-      date: todo.date,
+      meta: dateLabel(todo.date),
       title: todo.title,
       snippet: todo.done ? '已完成' : '待办',
       todo,
     })
   }
+  todoItems.sort((a, b) => (b.todo?.date ?? '').localeCompare(a.todo?.date ?? ''))
+  items.push(...todoItems)
 
-  for (const [date, content] of Object.entries(state.notes)) {
-    if (!content.toLowerCase().includes(keyword)) continue
-    items.push({
-      key: `note-${date}`,
+  const noteItems: SearchItem[] = []
+  for (const note of state.notes) {
+    const title = note.title.trim() || '无标题记事'
+    const haystack = `${note.title} ${note.content} ${note.tags.join(' ')}`.toLowerCase()
+    if (!haystack.includes(keyword)) continue
+    const categoryName = categoryById(note.categoryId)?.name ?? '未分类'
+    const content = note.content.trim()
+    noteItems.push({
+      key: `note-${note.id}`,
       type: 'note',
-      date,
-      title: '当日记事',
-      snippet: makeSnippet(content, keyword),
+      meta: `记事 · ${categoryName}${note.tags.length ? ` · #${note.tags.join(' #')}` : ''}`,
+      title,
+      snippet: content ? makeSnippet(content, keyword) : '',
+      noteId: note.id,
     })
   }
+  noteItems.sort((a, b) => {
+    const aNote = state.notes.find((note) => note.id === a.noteId)
+    const bNote = state.notes.find((note) => note.id === b.noteId)
+    return (bNote?.updatedAt ?? '').localeCompare(aNote?.updatedAt ?? '')
+  })
+  items.push(...noteItems)
 
-  return items.sort((a, b) => b.date.localeCompare(a.date))
+  return items
 })
 
 watch(query, () => {
@@ -122,8 +139,10 @@ function openItem(item: SearchItem): void {
     openDayTodo(item.todo.date)
     return
   }
-  closeSearch()
-  openDayNote(item.date)
+  if (item.noteId !== undefined) {
+    closeSearch()
+    openNote(item.noteId)
+  }
 }
 
 function itemColor(item: SearchItem): string {
@@ -180,7 +199,7 @@ function clearQuery(): void {
                 <Search :size="22" :stroke-width="1.6" />
               </div>
               <p>输入关键字，搜索待办与记事</p>
-              <span>待办标题、每天写下的内容都可以搜到</span>
+              <span>待办标题、记事标题、正文和标签都可以搜到</span>
             </div>
 
             <div v-else-if="!results.length" class="search-placeholder">
@@ -219,7 +238,7 @@ function clearQuery(): void {
                   </span>
                 </span>
                 <span class="result-meta">
-                  {{ dateLabel(item.date) }}
+                  {{ item.meta }}
                   <template v-if="statusName(item)"> · {{ statusName(item) }}</template>
                 </span>
                 <span v-if="item.snippet" class="result-snippet">

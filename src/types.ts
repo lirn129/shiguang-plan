@@ -21,6 +21,36 @@ export interface TodoInput {
   sortOrder: number
 }
 
+export interface NoteCategory {
+  id: number
+  name: string
+  parentId: number | null
+  sortOrder: number
+}
+
+export interface Note {
+  id: number
+  title: string
+  content: string
+  categoryId: number | null
+  tags: string[]
+  pinned: boolean
+  favorite: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface NoteInput {
+  title: string
+  content: string
+  categoryId: number | null
+  tags: string[]
+  pinned: boolean
+  favorite: boolean
+}
+
+export type NotesLayout = 'three' | 'two'
+
 export interface StatusInput {
   id: number | null
   name: string
@@ -42,6 +72,6 @@ export interface ConfirmRequest {
   action: () => void
 }
 
-export type ViewMode = 'home' | 'week' | 'month' | 'year'
+export type ViewMode = 'home' | 'week' | 'month' | 'year' | 'notes'
 export type ThemeMode = 'light' | 'dark'
 export type ColorTheme = 'violet' | 'ocean' | 'forest' | 'sunset' | 'sakura' | 'graphite'

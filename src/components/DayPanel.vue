@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { Check, ListTodo, PencilLine, Plus, Trash2, X } from '@lucide/vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { Check, ListTodo, Plus, Trash2, X } from '@lucide/vue'
 import { dayOf, diffDays, monthOf, todayKey, weekdayCn, yearOf } from '../lib/date'
 import type { Todo } from '../types'
 import {
   addTodo,
   closeDayPanel,
   removeTodo,
-  saveDailyNote,
   setTodoDone,
   setTodoStatus,
   state,
@@ -19,9 +18,7 @@ import {
 const selected = computed(() => state.selectedDate)
 const todos = computed(() => (selected.value ? todosFor(selected.value) : []))
 const remainingCount = computed(() => todos.value.filter((todo) => !todo.done).length)
-const hasNote = computed(() => Boolean(selected.value && state.notes[selected.value]?.trim()))
 
-const activeTab = ref<'todos' | 'note'>('todos')
 const newTodoTitle = ref('')
 const newTodoStatusId = ref<number | null>(state.statuses[0]?.id ?? null)
 const statusTouched = ref(false)
@@ -88,67 +85,10 @@ const relative = computed(() => {
   return `已过去 ${-gap} 天`
 })
 
-const noteText = ref('')
-const noteStatus = ref('自动保存')
-const noteArea = ref<HTMLTextAreaElement | null>(null)
-let noteDate = ''
-let saveTimer: number | undefined
-let noteDirty = false
-
-function noteTime(): string {
-  return new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-}
-
-async function persistNote(date: string): Promise<void> {
-  if (!noteDirty || !date) return
-  const content = noteText.value
-  noteDirty = false
-  noteStatus.value = '保存中…'
-  try {
-    await saveDailyNote(date, content)
-    if (noteDate === date) noteStatus.value = `已保存 ${noteTime()}`
-  } catch {
-    if (noteDate === date) {
-      noteDirty = true
-      noteStatus.value = '保存失败'
-    }
-  }
-}
-
-function flushNote(): void {
-  if (saveTimer) {
-    window.clearTimeout(saveTimer)
-    saveTimer = undefined
-  }
-  if (noteDate) void persistNote(noteDate)
-}
-
-function onNoteInput(event: Event): void {
-  noteText.value = (event.target as HTMLTextAreaElement).value
-  noteDirty = true
-  noteStatus.value = '编辑中…'
-  if (saveTimer) window.clearTimeout(saveTimer)
-  const date = noteDate
-  saveTimer = window.setTimeout(() => {
-    saveTimer = undefined
-    if (noteDate === date) void persistNote(date)
-  }, 700)
-}
-
 watch(
   selected,
-  (key, previous) => {
-    if (previous) flushNote()
+  () => {
     newTodoTitle.value = ''
-    if (!key) {
-      noteDate = ''
-      noteText.value = ''
-      return
-    }
-    noteDate = key
-    noteText.value = state.notes[key] ?? ''
-    noteDirty = false
-    noteStatus.value = noteText.value.trim() ? '已保存' : '自动保存'
   },
   { immediate: true },
 )
@@ -157,24 +97,13 @@ watch(
   () => state.pendingDayTab,
   (tab) => {
     if (!tab) return
-    activeTab.value = tab
     state.pendingDayTab = null
     void nextTick(() => {
-      if (tab === 'note') noteArea.value?.focus()
-      else todoInput.value?.focus()
+      todoInput.value?.focus()
     })
   },
   { immediate: true },
 )
-
-watch(activeTab, (tab) => {
-  void nextTick(() => {
-    if (tab === 'note') noteArea.value?.focus()
-    else todoInput.value?.focus()
-  })
-})
-
-onBeforeUnmount(flushNote)
 </script>
 
 <template>
@@ -200,33 +129,15 @@ onBeforeUnmount(flushNote)
         </header>
 
         <div class="panel-tabs">
-          <button
-            class="panel-tab"
-            :class="{ active: activeTab === 'todos' }"
-            @click="activeTab = 'todos'"
-          >
+          <button class="panel-tab active">
             待办
             <span class="tab-count">{{ todos.length }}</span>
           </button>
-          <button
-            class="panel-tab"
-            :class="{ active: activeTab === 'note' }"
-            @click="activeTab = 'note'"
-          >
-            记事
-            <i v-if="hasNote" class="tab-dot"></i>
-          </button>
           <span class="tab-spacer"></span>
-          <span v-if="activeTab === 'todos'" class="tab-hint">
-            {{ remainingCount }} 项未完成
-          </span>
-          <span v-else class="tab-hint">
-            <PencilLine :size="10" :stroke-width="2" />
-            自动保存
-          </span>
+          <span class="tab-hint">{{ remainingCount }} 项未完成</span>
         </div>
 
-        <div v-if="activeTab === 'todos'" class="todo-pane">
+        <div class="todo-pane">
           <div class="todo-add">
             <select
               v-model="newTodoStatusId"
@@ -299,23 +210,8 @@ onBeforeUnmount(flushNote)
           </div>
         </div>
 
-        <div v-else class="note-pane">
-          <textarea
-            ref="noteArea"
-            class="note-area"
-            :value="noteText"
-            placeholder="写给今天，写给自己…"
-            maxlength="20000"
-            @input="onNoteInput"
-          ></textarea>
-          <div class="note-foot">
-            <span class="note-char">{{ noteText.length }} 字</span>
-            <span class="note-status">{{ noteStatus }}</span>
-          </div>
-        </div>
-
         <footer class="panel-foot">
-          <span>{{ activeTab === 'todos' ? '勾选完成 · 回车添加' : '内容会自动保存' }}</span>
+          <span>勾选完成 · 回车添加</span>
           <span class="foot-dot"></span>
           <span>Esc 关闭</span>
         </footer>

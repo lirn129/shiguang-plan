@@ -66,7 +66,6 @@ private fun WeekDayCard(vm: AppViewModel, state: UiState, date: LocalDate) {
     val key = date.toString()
     val todos = state.todos.filter { it.date == key }
         .sortedWith(compareBy({ it.done }, { it.sortOrder }))
-    val note = state.notes[key].orEmpty()
     val isToday = date == LocalDate.now()
     ShiguangCard(onClick = { vm.openDay(date) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -85,7 +84,7 @@ private fun WeekDayCard(vm: AppViewModel, state: UiState, date: LocalDate) {
             }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
-                if (todos.isEmpty() && note.isBlank()) {
+                if (todos.isEmpty()) {
                     Text(
                         "这一天还空着",
                         style = MaterialTheme.typography.bodySmall,
@@ -125,16 +124,6 @@ private fun WeekDayCard(vm: AppViewModel, state: UiState, date: LocalDate) {
                             "+${todos.size - 4} 项",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (note.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "记事：${note.replace("\n", " ")}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                     }
                 }

@@ -4,12 +4,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
+class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -37,14 +38,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
             )"""
         )
         db.execSQL("CREATE INDEX idx_todos_date ON todos(date)")
-        db.execSQL(
-            """CREATE TABLE daily_notes(
-                date TEXT PRIMARY KEY,
-                content TEXT NOT NULL DEFAULT '',
-                updated_at TEXT NOT NULL DEFAULT '',
-                deleted INTEGER NOT NULL DEFAULT 0
-            )"""
-        )
+        createNoteTables(db)
         DEFAULT_STATUSES.forEachIndexed { index, (name, color) ->
             db.insert("statuses", null, ContentValues().apply {
                 put("uid", newUid())
@@ -57,7 +51,54 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
         }
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            createNoteTables(db)
+            val now = nowIso()
+            db.execSQL(
+                """INSERT OR IGNORE INTO notes (uid, category_id, title, content, tags, pinned, favorite, created_at, updated_at, deleted)
+                   SELECT 'legacy-' || date, NULL, date, content, '[]', 0, 0,
+                     CASE WHEN updated_at IS NULL OR updated_at = '' THEN ? ELSE updated_at END,
+                     CASE WHEN updated_at IS NULL OR updated_at = '' THEN ? ELSE updated_at END,
+                     CASE WHEN deleted = 1 THEN 1 ELSE 0 END
+                   FROM daily_notes
+                   WHERE TRIM(content) <> '' OR deleted = 1""",
+                arrayOf(now, now),
+            )
+        }
+    }
+
+    private fun createNoteTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS note_categories(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                uid TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                parent_id INTEGER,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL DEFAULT '',
+                deleted INTEGER NOT NULL DEFAULT 0
+            )"""
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_note_categories_parent ON note_categories(parent_id)")
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS notes(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                uid TEXT NOT NULL UNIQUE,
+                category_id INTEGER,
+                title TEXT NOT NULL DEFAULT '',
+                content TEXT NOT NULL DEFAULT '',
+                tags TEXT NOT NULL DEFAULT '[]',
+                pinned INTEGER NOT NULL DEFAULT 0,
+                favorite INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT '',
+                deleted INTEGER NOT NULL DEFAULT 0
+            )"""
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_notes_category ON notes(category_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_notes_updated ON notes(updated_at)")
+    }
 
     fun loadStatuses(): List<Status> {
         val list = mutableListOf<Status>()
@@ -92,18 +133,46 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
         return list
     }
 
-    fun loadNotes(): Map<String, String> {
-        val map = linkedMapOf<String, String>()
+    fun loadNoteCategories(): List<NoteCategory> {
+        val list = mutableListOf<NoteCategory>()
         readableDatabase.rawQuery(
-            "SELECT date, content FROM daily_notes WHERE deleted = 0 ORDER BY date",
+            "SELECT id, uid, name, parent_id, sort_order, updated_at, deleted FROM note_categories WHERE deleted = 0 ORDER BY sort_order, id",
             null,
         ).use { c ->
             while (c.moveToNext()) {
-                val content = c.getString(1)
-                if (content.isNotBlank()) map[c.getString(0)] = content
+                list += NoteCategory(
+                    c.getLong(0), c.getString(1), c.getString(2),
+                    if (c.isNull(3)) null else c.getLong(3),
+                    c.getInt(4), c.getString(5), c.getInt(6) != 0,
+                )
             }
         }
-        return map
+        return list
+    }
+
+    fun loadNotes(): List<Note> {
+        val list = mutableListOf<Note>()
+        readableDatabase.rawQuery(
+            "SELECT id, uid, title, content, category_id, tags, pinned, favorite, created_at, updated_at, deleted FROM notes WHERE deleted = 0 ORDER BY updated_at DESC, id DESC",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                list += Note(
+                    id = c.getLong(0),
+                    uid = c.getString(1),
+                    title = c.getString(2),
+                    content = c.getString(3),
+                    categoryId = if (c.isNull(4)) null else c.getLong(4),
+                    tags = parseTags(c.getString(5)),
+                    pinned = c.getInt(6) != 0,
+                    favorite = c.getInt(7) != 0,
+                    createdAt = c.getString(8),
+                    updatedAt = c.getString(9),
+                    deleted = c.getInt(10) != 0,
+                )
+            }
+        }
+        return list
     }
 
     fun addTodo(date: String, title: String, statusId: Long?): Todo {
@@ -148,20 +217,109 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
         )
     }
 
-    fun saveNote(date: String, content: String) {
-        val empty = content.isBlank()
+    fun addNote(input: NoteInput): Note {
         val db = writableDatabase
-        val existing = db.rawQuery("SELECT date FROM daily_notes WHERE date = ?", arrayOf(date)).use { it.moveToFirst() }
-        val values = ContentValues().apply {
-            put("content", content)
-            put("updated_at", nowIso())
-            put("deleted", if (empty) 1 else 0)
-        }
-        if (existing) {
-            db.update("daily_notes", values, "date = ?", arrayOf(date))
-        } else {
-            values.put("date", date)
-            db.insert("daily_notes", null, values)
+        val uid = newUid()
+        val now = nowIso()
+        val id = db.insertOrThrow("notes", null, ContentValues().apply {
+            put("uid", uid)
+            put("category_id", input.categoryId)
+            put("title", input.title)
+            put("content", input.content)
+            put("tags", tagsToJson(input.tags))
+            put("pinned", if (input.pinned) 1 else 0)
+            put("favorite", if (input.favorite) 1 else 0)
+            put("created_at", now)
+            put("updated_at", now)
+            put("deleted", 0)
+        })
+        return Note(
+            id = id,
+            uid = uid,
+            title = input.title,
+            content = input.content,
+            categoryId = input.categoryId,
+            tags = input.tags,
+            pinned = input.pinned,
+            favorite = input.favorite,
+            createdAt = now,
+            updatedAt = now,
+            deleted = false,
+        )
+    }
+
+    fun saveNote(note: Note, updatedAt: String = nowIso()) {
+        writableDatabase.update(
+            "notes",
+            ContentValues().apply {
+                put("title", note.title)
+                put("content", note.content)
+                put("category_id", note.categoryId)
+                put("tags", tagsToJson(note.tags))
+                put("pinned", if (note.pinned) 1 else 0)
+                put("favorite", if (note.favorite) 1 else 0)
+                put("updated_at", updatedAt)
+            },
+            "id = ?",
+            arrayOf(note.id.toString()),
+        )
+    }
+
+    fun deleteNote(id: Long) {
+        writableDatabase.execSQL(
+            "UPDATE notes SET deleted = 1, updated_at = ? WHERE id = ?",
+            arrayOf(nowIso(), id),
+        )
+    }
+
+    fun addNoteCategory(name: String, parentId: Long?, sortOrder: Int): NoteCategory {
+        val db = writableDatabase
+        val uid = newUid()
+        val now = nowIso()
+        val id = db.insertOrThrow("note_categories", null, ContentValues().apply {
+            put("uid", uid)
+            put("name", name)
+            put("parent_id", parentId)
+            put("sort_order", sortOrder)
+            put("updated_at", now)
+            put("deleted", 0)
+        })
+        return NoteCategory(id, uid, name, parentId, sortOrder, now, false)
+    }
+
+    fun saveNoteCategory(category: NoteCategory) {
+        writableDatabase.update(
+            "note_categories",
+            ContentValues().apply {
+                put("name", category.name)
+                put("parent_id", category.parentId)
+                put("sort_order", category.sortOrder)
+                put("updated_at", nowIso())
+            },
+            "id = ?",
+            arrayOf(category.id.toString()),
+        )
+    }
+
+    fun deleteNoteCategories(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val now = nowIso()
+            for (id in ids) {
+                db.execSQL(
+                    "UPDATE notes SET category_id = NULL, updated_at = ? WHERE category_id = ?",
+                    arrayOf(now, id),
+                )
+                db.execSQL(
+                    "UPDATE note_categories SET deleted = 1, updated_at = ? WHERE id = ?",
+                    arrayOf(now, id),
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 
@@ -198,10 +356,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
     fun exportSnapshot(): Snapshot {
         val db = readableDatabase
         val statuses = mutableListOf<SyncStatus>()
-        val idToUid = mutableMapOf<Long, String>()
+        val statusIdToUid = mutableMapOf<Long, String>()
         db.rawQuery("SELECT id, uid, name, color, sort_order, updated_at, deleted FROM statuses", null).use { c ->
             while (c.moveToNext()) {
-                idToUid[c.getLong(0)] = c.getString(1)
+                statusIdToUid[c.getLong(0)] = c.getString(1)
                 statuses += SyncStatus(c.getString(1), c.getString(2), c.getString(3), c.getInt(4), c.getString(5), c.getInt(6) != 0)
             }
         }
@@ -210,18 +368,59 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
             while (c.moveToNext()) {
                 todos += SyncTodo(
                     c.getString(0), c.getString(1), c.getString(2),
-                    if (c.isNull(3)) null else idToUid[c.getLong(3)],
+                    if (c.isNull(3)) null else statusIdToUid[c.getLong(3)],
                     c.getInt(4) != 0, c.getInt(5), c.getString(6), c.getInt(7) != 0,
                 )
             }
         }
-        val notes = mutableListOf<SyncNote>()
-        db.rawQuery("SELECT date, content, updated_at, deleted FROM daily_notes", null).use { c ->
+        val noteCategories = mutableListOf<SyncNoteCategory>()
+        val categoryIdToUid = mutableMapOf<Long, String>()
+        db.rawQuery("SELECT id, uid, name, parent_id, sort_order, updated_at, deleted FROM note_categories", null).use { c ->
             while (c.moveToNext()) {
-                notes += SyncNote(c.getString(0), c.getString(1), c.getString(2), c.getInt(3) != 0)
+                val id = c.getLong(0)
+                val uid = c.getString(1)
+                categoryIdToUid[id] = uid
+                noteCategories += SyncNoteCategory(
+                    uid = uid,
+                    name = c.getString(2),
+                    parentUid = null,
+                    sortOrder = c.getInt(4),
+                    updatedAt = c.getString(5),
+                    deleted = c.getInt(6) != 0,
+                )
             }
         }
-        return Snapshot(statuses, todos, notes)
+        val parentByUid = mutableMapOf<String, Long?>()
+        db.rawQuery("SELECT uid, parent_id FROM note_categories", null).use { c ->
+            while (c.moveToNext()) {
+                parentByUid[c.getString(0)] = if (c.isNull(1)) null else c.getLong(1)
+            }
+        }
+        val categoriesWithParents = noteCategories.map { category ->
+            val parentId = parentByUid[category.uid]
+            category.copy(parentUid = parentId?.let { categoryIdToUid[it] })
+        }
+        val notes = mutableListOf<SyncNote>()
+        db.rawQuery(
+            "SELECT uid, category_id, title, content, tags, pinned, favorite, created_at, updated_at, deleted FROM notes",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                notes += SyncNote(
+                    uid = c.getString(0),
+                    categoryUid = if (c.isNull(1)) null else categoryIdToUid[c.getLong(1)],
+                    title = c.getString(2),
+                    content = c.getString(3),
+                    tags = parseTags(c.getString(4)),
+                    pinned = c.getInt(5) != 0,
+                    favorite = c.getInt(6) != 0,
+                    createdAt = c.getString(7),
+                    updatedAt = c.getString(8),
+                    deleted = c.getInt(9) != 0,
+                )
+            }
+        }
+        return Snapshot(statuses, todos, categoriesWithParents, notes)
     }
 
     fun applySnapshot(snapshot: Snapshot, replace: Boolean) {
@@ -229,11 +428,12 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
         db.beginTransaction()
         try {
             if (replace) {
+                db.delete("notes", null, null)
+                db.delete("note_categories", null, null)
                 db.delete("todos", null, null)
-                db.delete("daily_notes", null, null)
                 db.delete("statuses", null, null)
             }
-            val uidToId = mutableMapOf<String, Long>()
+            val statusUidToId = mutableMapOf<String, Long>()
             for (status in snapshot.statuses) {
                 val existingId = db.rawQuery("SELECT id FROM statuses WHERE uid = ?", arrayOf(status.uid)).use { c ->
                     if (c.moveToFirst()) c.getLong(0) else null
@@ -252,13 +452,13 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
                     values.put("uid", status.uid)
                     db.insertOrThrow("statuses", null, values)
                 }
-                uidToId[status.uid] = id
+                statusUidToId[status.uid] = id
             }
             for (todo in snapshot.todos) {
                 val existingId = db.rawQuery("SELECT id FROM todos WHERE uid = ?", arrayOf(todo.uid)).use { c ->
                     if (c.moveToFirst()) c.getLong(0) else null
                 }
-                val statusId = todo.statusUid?.let { uidToId[it] }
+                val statusId = todo.statusUid?.let { statusUidToId[it] }
                 val values = ContentValues().apply {
                     put("date", todo.date)
                     put("title", todo.title)
@@ -275,18 +475,58 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
                     db.insertOrThrow("todos", null, values)
                 }
             }
-            for (note in snapshot.notes) {
+
+            for (category in snapshot.noteCategories) {
+                val existingId = db.rawQuery("SELECT id FROM note_categories WHERE uid = ?", arrayOf(category.uid)).use { c ->
+                    if (c.moveToFirst()) c.getLong(0) else null
+                }
                 val values = ContentValues().apply {
+                    put("name", category.name)
+                    put("sort_order", category.sortOrder)
+                    put("updated_at", category.updatedAt)
+                    put("deleted", if (category.deleted) 1 else 0)
+                }
+                if (existingId != null) {
+                    db.update("note_categories", values, "id = ?", arrayOf(existingId.toString()))
+                } else {
+                    values.put("uid", category.uid)
+                    values.putNull("parent_id")
+                    db.insertOrThrow("note_categories", null, values)
+                }
+            }
+            val categoryUidToId = mutableMapOf<String, Long>()
+            db.rawQuery("SELECT id, uid FROM note_categories", null).use { c ->
+                while (c.moveToNext()) categoryUidToId[c.getString(1)] = c.getLong(0)
+            }
+            for (category in snapshot.noteCategories) {
+                val parentId = category.parentUid?.let { categoryUidToId[it] }
+                db.execSQL(
+                    "UPDATE note_categories SET parent_id = ? WHERE uid = ?",
+                    arrayOf(parentId, category.uid),
+                )
+            }
+
+            for (note in snapshot.notes) {
+                val existingId = db.rawQuery("SELECT id FROM notes WHERE uid = ?", arrayOf(note.uid)).use { c ->
+                    if (c.moveToFirst()) c.getLong(0) else null
+                }
+                val categoryId = note.categoryUid?.let { categoryUidToId[it] }
+                val values = ContentValues().apply {
+                    put("category_id", categoryId)
+                    put("title", note.title)
                     put("content", note.content)
+                    put("tags", tagsToJson(note.tags))
+                    put("pinned", if (note.pinned) 1 else 0)
+                    put("favorite", if (note.favorite) 1 else 0)
+                    put("created_at", note.createdAt.ifBlank { note.updatedAt })
                     put("updated_at", note.updatedAt)
                     put("deleted", if (note.deleted) 1 else 0)
                 }
-                val existing = db.rawQuery("SELECT date FROM daily_notes WHERE date = ?", arrayOf(note.date)).use { it.moveToFirst() }
-                if (existing) {
-                    db.update("daily_notes", values, "date = ?", arrayOf(note.date))
+                if (existingId != null) {
+                    db.update("notes", values, "id = ?", arrayOf(existingId.toString()))
                 } else {
-                    values.put("date", note.date)
-                    db.insert("daily_notes", null, values)
+                    values.put("uid", note.uid)
+                    db.insertOrThrow("notes", null, values)
                 }
             }
             db.setTransactionSuccessful()
@@ -295,15 +535,21 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
         }
     }
 
-    fun replaceAllData(statuses: List<Status>, todos: List<Todo>, notes: Map<String, String>) {
+    fun replaceAllData(
+        statuses: List<Status>,
+        todos: List<Todo>,
+        noteCategories: List<NoteCategory>,
+        notes: List<Note>,
+    ) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             val now = nowIso()
             db.execSQL("UPDATE todos SET deleted = 1, updated_at = ?", arrayOf(now))
-            db.execSQL("UPDATE daily_notes SET deleted = 1, updated_at = ?", arrayOf(now))
+            db.execSQL("UPDATE notes SET deleted = 1, updated_at = ?", arrayOf(now))
+            db.execSQL("UPDATE note_categories SET deleted = 1, updated_at = ?", arrayOf(now))
             db.execSQL("UPDATE statuses SET deleted = 1, updated_at = ?", arrayOf(now))
-            val oldToNew = mutableMapOf<Long, Long>()
+            val statusMap = mutableMapOf<Long, Long>()
             for (status in statuses) {
                 val id = db.insertOrThrow("statuses", null, ContentValues().apply {
                     put("uid", newUid())
@@ -313,10 +559,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
                     put("updated_at", now)
                     put("deleted", 0)
                 })
-                oldToNew[status.id] = id
+                statusMap[status.id] = id
             }
             for (todo in todos) {
-                val mapped = todo.statusId?.let { oldToNew[it] }
+                val mapped = todo.statusId?.let { statusMap[it] }
                 db.insertOrThrow("todos", null, ContentValues().apply {
                     put("uid", newUid())
                     put("date", todo.date)
@@ -328,20 +574,40 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
                     put("deleted", 0)
                 })
             }
-            for ((date, content) in notes) {
-                if (content.isBlank()) continue
-                val values = ContentValues().apply {
-                    put("content", content)
+            val categoryMap = mutableMapOf<Long, Long>()
+            for (category in noteCategories) {
+                val id = db.insertOrThrow("note_categories", null, ContentValues().apply {
+                    put("uid", newUid())
+                    put("name", category.name)
+                    putNull("parent_id")
+                    put("sort_order", category.sortOrder)
                     put("updated_at", now)
                     put("deleted", 0)
-                }
-                val existing = db.rawQuery("SELECT date FROM daily_notes WHERE date = ?", arrayOf(date)).use { it.moveToFirst() }
-                if (existing) {
-                    db.update("daily_notes", values, "date = ?", arrayOf(date))
-                } else {
-                    values.put("date", date)
-                    db.insert("daily_notes", null, values)
-                }
+                })
+                categoryMap[category.id] = id
+            }
+            for (category in noteCategories) {
+                val localId = categoryMap[category.id] ?: continue
+                val parentId = category.parentId?.let { categoryMap[it] }
+                db.execSQL(
+                    "UPDATE note_categories SET parent_id = ? WHERE id = ?",
+                    arrayOf(parentId, localId),
+                )
+            }
+            for (note in notes) {
+                val mappedCategory = note.categoryId?.let { categoryMap[it] }
+                db.insertOrThrow("notes", null, ContentValues().apply {
+                    put("uid", newUid())
+                    put("category_id", mappedCategory)
+                    put("title", note.title)
+                    put("content", note.content)
+                    put("tags", tagsToJson(note.tags))
+                    put("pinned", if (note.pinned) 1 else 0)
+                    put("favorite", if (note.favorite) 1 else 0)
+                    put("created_at", note.createdAt.ifBlank { now })
+                    put("updated_at", now)
+                    put("deleted", 0)
+                })
             }
             db.setTransactionSuccessful()
         } finally {
@@ -352,10 +618,27 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 1) {
     fun counts(): Triple<Int, Int, Int> {
         val db = readableDatabase
         val todos = db.rawQuery("SELECT COUNT(*) FROM todos WHERE deleted = 0", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
-        val notes = db.rawQuery("SELECT COUNT(*) FROM daily_notes WHERE deleted = 0 AND TRIM(content) <> ''", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
+        val notes = db.rawQuery("SELECT COUNT(*) FROM notes WHERE deleted = 0", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
         val statuses = db.rawQuery("SELECT COUNT(*) FROM statuses WHERE deleted = 0", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
         return Triple(todos, notes, statuses)
     }
+
+    private fun parseTags(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            val tags = mutableListOf<String>()
+            for (i in 0 until array.length()) {
+                val tag = array.optString(i).trim()
+                if (tag.isNotEmpty() && !tags.contains(tag)) tags += tag
+            }
+            tags
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun tagsToJson(tags: List<String>): String = JSONArray(tags).toString()
 
     companion object {
         private val isoMillis = DateTimeFormatter

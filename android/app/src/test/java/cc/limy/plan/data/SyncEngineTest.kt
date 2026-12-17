@@ -12,20 +12,23 @@ class SyncEngineTest {
     private fun todo(uid: String, updatedAt: String, title: String, deleted: Boolean = false) =
         SyncTodo(uid, "2026-12-13", title, null, false, 0, updatedAt, deleted)
 
-    private fun note(date: String, content: String, updatedAt: String, deleted: Boolean = false) =
-        SyncNote(date, content, updatedAt, deleted)
+    private fun category(uid: String, name: String, updatedAt: String, deleted: Boolean = false) =
+        SyncNoteCategory(uid, name, null, 0, updatedAt, deleted)
+
+    private fun note(uid: String, title: String, content: String, updatedAt: String, deleted: Boolean = false) =
+        SyncNote(uid, null, title, content, emptyList(), false, false, updatedAt, updatedAt, deleted)
 
     @Test
     fun `merge prefers newer updatedAt on each side`() {
         val local = Snapshot(
             statuses = listOf(status("s1", "2026-12-13T08:00:00.000Z")),
             todos = listOf(todo("t1", "2026-12-13T08:00:00.000Z", "旧标题")),
-            notes = listOf(note("2026-12-13", "本地记事", "2026-12-13T08:00:00.000Z")),
+            notes = listOf(note("n1", "本地标题", "本地记事", "2026-12-13T08:00:00.000Z")),
         )
         val remote = Snapshot(
             statuses = listOf(status("s1", "2026-12-13T09:00:00.000Z")),
             todos = listOf(todo("t1", "2026-12-13T07:00:00.000Z", "服务器标题")),
-            notes = listOf(note("2026-12-13", "服务器记事", "2026-12-13T09:00:00.000Z")),
+            notes = listOf(note("n1", "服务器标题", "服务器记事", "2026-12-13T09:00:00.000Z")),
         )
 
         val merged = SyncEngine.merge(local, remote)
@@ -36,16 +39,18 @@ class SyncEngineTest {
     }
 
     @Test
-    fun `merge keeps tombstones and unions items`() {
+    fun `merge keeps tombstones and unions categories and notes`() {
         val local = Snapshot(
             statuses = listOf(status("s1", "2026-12-13T08:00:00.000Z", deleted = true)),
             todos = listOf(todo("t1", "2026-12-13T08:00:00.000Z", "本地")),
-            notes = emptyList(),
+            noteCategories = listOf(category("c1", "工作", "2026-12-13T08:00:00.000Z")),
+            notes = listOf(note("n1", "本地记事", "内容", "2026-12-13T08:00:00.000Z")),
         )
         val remote = Snapshot(
             statuses = listOf(status("s2", "2026-12-13T09:00:00.000Z")),
             todos = listOf(todo("t2", "2026-12-13T09:00:00.000Z", "服务器")),
-            notes = listOf(note("2026-12-13", "服务器记事", "2026-12-13T09:00:00.000Z")),
+            noteCategories = listOf(category("c2", "生活", "2026-12-13T09:00:00.000Z")),
+            notes = listOf(note("n2", "服务器记事", "内容2", "2026-12-13T09:00:00.000Z")),
         )
 
         val merged = SyncEngine.merge(local, remote)
@@ -53,7 +58,8 @@ class SyncEngineTest {
         assertEquals(2, merged.statuses.size)
         assertTrue(merged.statuses.first { it.uid == "s1" }.deleted)
         assertEquals(2, merged.todos.size)
-        assertEquals(1, merged.notes.size)
+        assertEquals(2, merged.noteCategories.size)
+        assertEquals(2, merged.notes.size)
     }
 
     @Test
@@ -63,7 +69,8 @@ class SyncEngineTest {
         })
         assertTrue(SyncEngine.isPristine(pristine))
         assertFalse(SyncEngine.isPristine(pristine.copy(todos = listOf(todo("t1", "", "新待办")))))
-        assertFalse(SyncEngine.isPristine(pristine.copy(notes = listOf(note("2026-12-13", "记事", "")))))
+        assertFalse(SyncEngine.isPristine(pristine.copy(notes = listOf(note("n1", "标题", "记事", "")))))
+        assertFalse(SyncEngine.isPristine(pristine.copy(noteCategories = listOf(category("c1", "工作", "")))))
         assertFalse(
             SyncEngine.isPristine(
                 pristine.copy(statuses = pristine.statuses.mapIndexed { index, item ->
@@ -78,14 +85,17 @@ class SyncEngineTest {
         val a = Snapshot(
             statuses = listOf(status("s1", ""), status("s2", "")),
             todos = listOf(todo("t1", "", "一"), todo("t2", "", "二")),
-            notes = listOf(note("2026-12-13", "记事", "")),
+            noteCategories = listOf(category("c1", "工作", ""), category("c2", "生活", "")),
+            notes = listOf(note("n1", "一", "内容", ""), note("n2", "二", "内容", "")),
         )
         val b = Snapshot(
             statuses = a.statuses.reversed(),
             todos = a.todos.reversed(),
-            notes = a.notes,
+            noteCategories = a.noteCategories.reversed(),
+            notes = a.notes.reversed(),
         )
         assertTrue(SyncEngine.equal(a, b))
-        assertFalse(SyncEngine.equal(a, b.copy(todos = b.todos.take(1))))
+        assertFalse(SyncEngine.equal(a, b.copy(notes = b.notes.take(1))))
+        assertFalse(SyncEngine.equal(a, b.copy(noteCategories = b.noteCategories.take(1))))
     }
 }

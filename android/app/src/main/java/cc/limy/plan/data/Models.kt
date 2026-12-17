@@ -24,6 +24,39 @@ data class Todo(
     val deleted: Boolean,
 )
 
+data class NoteCategory(
+    val id: Long,
+    val uid: String,
+    val name: String,
+    val parentId: Long?,
+    val sortOrder: Int,
+    val updatedAt: String,
+    val deleted: Boolean,
+)
+
+data class Note(
+    val id: Long,
+    val uid: String,
+    val title: String,
+    val content: String,
+    val categoryId: Long?,
+    val tags: List<String>,
+    val pinned: Boolean,
+    val favorite: Boolean,
+    val createdAt: String,
+    val updatedAt: String,
+    val deleted: Boolean,
+)
+
+data class NoteInput(
+    val title: String,
+    val content: String,
+    val categoryId: Long?,
+    val tags: List<String>,
+    val pinned: Boolean,
+    val favorite: Boolean,
+)
+
 data class SyncStatus(
     val uid: String,
     val name: String,
@@ -44,9 +77,24 @@ data class SyncTodo(
     val deleted: Boolean,
 )
 
+data class SyncNoteCategory(
+    val uid: String,
+    val name: String,
+    val parentUid: String?,
+    val sortOrder: Int,
+    val updatedAt: String,
+    val deleted: Boolean,
+)
+
 data class SyncNote(
-    val date: String,
+    val uid: String,
+    val categoryUid: String?,
+    val title: String,
     val content: String,
+    val tags: List<String>,
+    val pinned: Boolean,
+    val favorite: Boolean,
+    val createdAt: String,
     val updatedAt: String,
     val deleted: Boolean,
 )
@@ -54,7 +102,9 @@ data class SyncNote(
 data class Snapshot(
     val statuses: List<SyncStatus> = emptyList(),
     val todos: List<SyncTodo> = emptyList(),
+    val noteCategories: List<SyncNoteCategory> = emptyList(),
     val notes: List<SyncNote> = emptyList(),
+    val hasLegacyData: Boolean = false,
 )
 
 data class Session(

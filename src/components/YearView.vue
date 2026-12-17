@@ -15,7 +15,6 @@ const MONTHS = Array.from({ length: 12 }, (_, index) => index + 1)
 
 interface MiniDay extends DayCell {
   todos: Todo[]
-  note: boolean
 }
 
 interface MiniMonth {
@@ -35,7 +34,6 @@ const months = computed<MiniMonth[]>(() =>
       return {
         ...cell,
         todos,
-        note: Boolean(state.notes[cell.key]?.trim()),
       }
     })
     const count = cells
@@ -57,7 +55,6 @@ function cellTitle(cell: MiniDay): string {
   const date = `${yearOf(cell.key)}年${monthOf(cell.key)}月${cell.day}日`
   const parts = [date]
   if (cell.todos.length) parts.push(`${cell.todos.length} 项待办`)
-  if (cell.note) parts.push('有记事')
   return parts.join(' · ')
 }
 </script>
@@ -111,7 +108,6 @@ function cellTitle(cell: MiniDay): string {
               ></i>
               <em v-if="cell.todos.length > 4" class="dot-more">+</em>
             </span>
-            <span v-if="cell.inMonth && cell.note" class="mini-note"></span>
           </button>
         </div>
       </article>
@@ -122,10 +118,6 @@ function cellTitle(cell: MiniDay): string {
       <span v-for="status in state.statuses" :key="status.id" class="legend-item">
         <i :style="{ background: status.color }" />
         {{ status.name }}
-      </span>
-      <span class="legend-item note-legend">
-        <i class="note-dot"></i>
-        记事
       </span>
       <span class="foot-hint">点击日期可放大到月视图</span>
     </footer>

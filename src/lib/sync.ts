@@ -1,4 +1,4 @@
-import type { SyncSnapshot } from './db'
+import type { SyncNote, SyncNoteCategory, SyncSnapshot } from './db'
 
 export type StorageMode = 'local' | 'remote'
 
@@ -157,21 +157,133 @@ export async function loginUser(
 interface RemoteData {
   revision: number
   data: SyncSnapshot
+  needsUpgrade: boolean
+}
+
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  const num = Number(value)
+  return Number.isFinite(num) ? num : fallback
+}
+
+function normalizeRemoteSnapshot(rawData: unknown): { snapshot: SyncSnapshot; legacy: boolean } {
+  const raw = (rawData && typeof rawData === 'object' ? rawData : {}) as Record<string, unknown>
+  let legacy = false
+
+  const rawStatuses = Array.isArray(raw.statuses) ? raw.statuses : []
+  const statuses = rawStatuses
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .map((item) => ({
+      uid: asString(item.uid),
+      name: asString(item.name),
+      color: asString(item.color),
+      sortOrder: asNumber(item.sortOrder),
+      updatedAt: asString(item.updatedAt),
+      deleted: Boolean(item.deleted),
+    }))
+    .filter((item) => item.uid)
+
+  const rawTodos = Array.isArray(raw.todos) ? raw.todos : []
+  const todos = rawTodos
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .map((item) => ({
+      uid: asString(item.uid),
+      date: asString(item.date),
+      title: asString(item.title),
+      statusUid: item.statusUid === null || item.statusUid === undefined ? null : asString(item.statusUid) || null,
+      done: Boolean(item.done),
+      sortOrder: asNumber(item.sortOrder),
+      updatedAt: asString(item.updatedAt),
+      deleted: Boolean(item.deleted),
+    }))
+    .filter((item) => item.uid)
+
+  const rawCategories = Array.isArray(raw.noteCategories) ? raw.noteCategories : []
+  const noteCategories: SyncNoteCategory[] = rawCategories
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .map((item) => ({
+      uid: asString(item.uid),
+      name: asString(item.name),
+      parentUid: item.parentUid === null || item.parentUid === undefined ? null : asString(item.parentUid) || null,
+      sortOrder: asNumber(item.sortOrder),
+      updatedAt: asString(item.updatedAt),
+      deleted: Boolean(item.deleted),
+    }))
+    .filter((item) => item.uid)
+
+  const rawNotes = Array.isArray(raw.notes) ? raw.notes : []
+  const noteMap = new Map<string, SyncNote>()
+  const putNote = (note: SyncNote) => {
+    const existing = noteMap.get(note.uid)
+    if (existing) {
+      noteMap.set(note.uid, pickNewer(note, existing))
+    } else {
+      noteMap.set(note.uid, note)
+    }
+  }
+  for (const item of rawNotes) {
+    if (!item || typeof item !== 'object') continue
+    const obj = item as Record<string, unknown>
+    const uid = asString(obj.uid)
+    if (uid) {
+      putNote({
+        uid,
+        categoryUid: obj.categoryUid === null || obj.categoryUid === undefined ? null : asString(obj.categoryUid) || null,
+        title: asString(obj.title),
+        content: asString(obj.content),
+        tags: Array.isArray(obj.tags) ? obj.tags.filter((tag): tag is string => typeof tag === 'string') : [],
+        pinned: Boolean(obj.pinned),
+        favorite: Boolean(obj.favorite),
+        createdAt: asString(obj.createdAt) || asString(obj.updatedAt),
+        updatedAt: asString(obj.updatedAt),
+        deleted: Boolean(obj.deleted),
+      })
+    } else if (typeof obj.date === 'string' && obj.date) {
+      // 旧版按日期记事：转换为独立记事，使用稳定 uid 与本地迁移结果对齐
+      legacy = true
+      const stamp = asString(obj.updatedAt)
+      putNote({
+        uid: `legacy-${obj.date}`,
+        categoryUid: null,
+        title: obj.date,
+        content: asString(obj.content),
+        tags: [],
+        pinned: false,
+        favorite: false,
+        createdAt: stamp,
+        updatedAt: stamp,
+        deleted: Boolean(obj.deleted),
+      })
+    }
+  }
+
+  return {
+    snapshot: {
+      statuses,
+      todos,
+      noteCategories: noteCategories.sort(
+        (a, b) => a.sortOrder - b.sortOrder || a.uid.localeCompare(b.uid),
+      ),
+      notes: [...noteMap.values()].sort((a, b) => a.uid.localeCompare(b.uid)),
+    },
+    legacy,
+  }
 }
 
 async function fetchRemote(server: string, token: string): Promise<RemoteData> {
-  const result = await request<{ revision: number; data: Partial<SyncSnapshot> }>(
+  const result = await request<{ revision: number; data: unknown }>(
     `${normalizeServer(server)}/api/data`,
     { method: 'GET' },
     token,
   )
+  const normalized = normalizeRemoteSnapshot(result.data)
   return {
     revision: Number(result.revision) || 0,
-    data: {
-      statuses: result.data?.statuses ?? [],
-      todos: result.data?.todos ?? [],
-      notes: result.data?.notes ?? [],
-    },
+    data: normalized.snapshot,
+    needsUpgrade: normalized.legacy,
   }
 }
 
@@ -208,11 +320,18 @@ export function mergeSnapshots(local: SyncSnapshot, remote: SyncSnapshot): SyncS
     todos.set(item.uid, other ? pickNewer(item, other) : item)
   }
 
+  const categories = new Map<string, SyncSnapshot['noteCategories'][number]>()
+  for (const item of remote.noteCategories) categories.set(item.uid, item)
+  for (const item of local.noteCategories) {
+    const other = categories.get(item.uid)
+    categories.set(item.uid, other ? pickNewer(item, other) : item)
+  }
+
   const notes = new Map<string, SyncSnapshot['notes'][number]>()
-  for (const item of remote.notes) notes.set(item.date, item)
+  for (const item of remote.notes) notes.set(item.uid, item)
   for (const item of local.notes) {
-    const other = notes.get(item.date)
-    notes.set(item.date, other ? pickNewer(item, other) : item)
+    const other = notes.get(item.uid)
+    notes.set(item.uid, other ? pickNewer(item, other) : item)
   }
 
   return {
@@ -222,7 +341,10 @@ export function mergeSnapshots(local: SyncSnapshot, remote: SyncSnapshot): SyncS
     todos: [...todos.values()].sort(
       (a, b) => a.date.localeCompare(b.date) || a.uid.localeCompare(b.uid),
     ),
-    notes: [...notes.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    noteCategories: [...categories.values()].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.uid.localeCompare(b.uid),
+    ),
+    notes: [...notes.values()].sort((a, b) => a.uid.localeCompare(b.uid)),
   }
 }
 
@@ -233,14 +355,17 @@ function itemKey(item: object): string {
 export function snapshotsEqual(a: SyncSnapshot, b: SyncSnapshot): boolean {
   if (a.statuses.length !== b.statuses.length) return false
   if (a.todos.length !== b.todos.length) return false
+  if (a.noteCategories.length !== b.noteCategories.length) return false
   if (a.notes.length !== b.notes.length) return false
   const setA = new Set([
     ...a.statuses.map((item) => 's:' + itemKey(item)),
     ...a.todos.map((item) => 't:' + itemKey(item)),
+    ...a.noteCategories.map((item) => 'c:' + itemKey(item)),
     ...a.notes.map((item) => 'n:' + itemKey(item)),
   ])
   for (const item of b.statuses) if (!setA.has('s:' + itemKey(item))) return false
   for (const item of b.todos) if (!setA.has('t:' + itemKey(item))) return false
+  for (const item of b.noteCategories) if (!setA.has('c:' + itemKey(item))) return false
   for (const item of b.notes) if (!setA.has('n:' + itemKey(item))) return false
   return true
 }
@@ -256,10 +381,11 @@ export interface SyncResult {
 
 const DEFAULT_NAMES = ['待办', '进行中', '已完成', '重要', '灵感']
 
-/** 全新设备：本地只有默认状态，没有待办和记事 */
+/** 全新设备：本地只有默认状态，没有待办、分类和记事 */
 function isPristine(local: SyncSnapshot): boolean {
   return (
     local.todos.length === 0 &&
+    local.noteCategories.length === 0 &&
     local.notes.length === 0 &&
     local.statuses.length === DEFAULT_NAMES.length &&
     local.statuses.every((status) => !status.updatedAt && DEFAULT_NAMES.includes(status.name))
@@ -282,7 +408,7 @@ export async function syncWithServer(
     }
     const merged = mergeSnapshots(base, remote.data)
     const localChanged = replace || !snapshotsEqual(merged, local)
-    if (snapshotsEqual(merged, remote.data)) {
+    if (snapshotsEqual(merged, remote.data) && !remote.needsUpgrade) {
       return { snapshot: merged, revision: remote.revision, pushed: false, replace, localChanged }
     }
     try {

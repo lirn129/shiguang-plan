@@ -29,6 +29,7 @@ fn repair_migration_line_endings(db_path: &StdPath) {
         (2, include_str!("../migrations/002_daily_notes.sql")),
         (3, include_str!("../migrations/003_todos.sql")),
         (4, include_str!("../migrations/004_sync.sql")),
+        (5, include_str!("../migrations/005_notes.sql")),
     ];
 
     let sync_schema_present = |conn: &rusqlite::Connection| -> bool {
@@ -129,6 +130,12 @@ pub fn run() {
             version: 4,
             description: "add_sync_fields",
             sql: include_str!("../migrations/004_sync.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 5,
+            description: "create_notes_module",
+            sql: include_str!("../migrations/005_notes.sql"),
             kind: MigrationKind::Up,
         },
     ];

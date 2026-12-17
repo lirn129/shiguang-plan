@@ -20,8 +20,8 @@ import {
   goHome,
   goToday,
   navigate,
+  newNote,
   openDataTransfer,
-  openDayNote,
   openDayTodo,
   openPasswordSettings,
   openSearch,
@@ -37,7 +37,8 @@ const version = __APP_VERSION__
 const isHome = computed(() => state.view === 'home')
 const isMonth = computed(() => state.view === 'month')
 const isWeek = computed(() => state.view === 'week')
-const viewIndex = computed(() => ['home', 'week', 'month', 'year'].indexOf(state.view))
+const isNotes = computed(() => state.view === 'notes')
+const viewIndex = computed(() => ['home', 'week', 'month', 'year', 'notes'].indexOf(state.view))
 
 const addMenuOpen = ref(false)
 const addGroupRef = ref<HTMLElement | null>(null)
@@ -57,7 +58,7 @@ function createTodo(): void {
 
 function createNote(): void {
   closeAddMenu()
-  openDayNote(state.selectedDate ?? todayKey())
+  void newNote()
 }
 
 function handleDocumentClick(event: MouseEvent): void {
@@ -103,7 +104,7 @@ const periodSub = computed(() => {
       </div>
     </button>
 
-    <div v-if="!isHome" class="nav">
+    <div v-if="!isHome && !isNotes" class="nav">
       <div class="nav-cluster">
         <button class="icon-btn" title="上一页" @click="navigate(-1)">
           <ChevronLeft :size="18" :stroke-width="2.2" />
@@ -163,6 +164,15 @@ const periodSub = computed(() => {
           @click="setView('year')"
         >
           年
+        </button>
+        <button
+          class="seg-item"
+          :class="{ active: isNotes }"
+          role="tab"
+          :aria-selected="isNotes"
+          @click="setView('notes')"
+        >
+          记事
         </button>
       </div>
 
@@ -231,7 +241,7 @@ const periodSub = computed(() => {
               </span>
               <span class="add-menu-text">
                 <b>新增记事</b>
-                <small>写下当天的心情</small>
+                <small>写下想法、笔记与灵感</small>
               </span>
             </button>
           </div>
@@ -403,7 +413,7 @@ const periodSub = computed(() => {
   position: relative;
   flex: none;
   display: flex;
-  width: 168px;
+  width: 214px;
   height: 38px;
   padding: 3px;
   border-radius: 12px;
@@ -415,7 +425,7 @@ const periodSub = computed(() => {
   position: absolute;
   top: 3px;
   left: 3px;
-  width: calc((100% - 6px) / 4);
+  width: calc((100% - 6px) / 5);
   height: calc(100% - 6px);
   border-radius: 9px;
   background: var(--surface-solid);

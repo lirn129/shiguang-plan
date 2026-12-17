@@ -100,14 +100,29 @@ class SyncApi {
                 put("updatedAt", it.updatedAt); put("deleted", it.deleted)
             })
         }
+        val noteCategories = JSONArray()
+        snapshot.noteCategories.forEach {
+            noteCategories.put(JSONObject().apply {
+                put("uid", it.uid); put("name", it.name)
+                put("parentUid", it.parentUid ?: JSONObject.NULL)
+                put("sortOrder", it.sortOrder); put("updatedAt", it.updatedAt); put("deleted", it.deleted)
+            })
+        }
         val notes = JSONArray()
         snapshot.notes.forEach {
             notes.put(JSONObject().apply {
-                put("date", it.date); put("content", it.content)
-                put("updatedAt", it.updatedAt); put("deleted", it.deleted)
+                put("uid", it.uid); put("categoryUid", it.categoryUid ?: JSONObject.NULL)
+                put("title", it.title); put("content", it.content)
+                put("tags", JSONArray(it.tags))
+                put("pinned", it.pinned); put("favorite", it.favorite)
+                put("createdAt", it.createdAt); put("updatedAt", it.updatedAt); put("deleted", it.deleted)
             })
         }
-        return JSONObject().put("statuses", statuses).put("todos", todos).put("notes", notes)
+        return JSONObject()
+            .put("statuses", statuses)
+            .put("todos", todos)
+            .put("noteCategories", noteCategories)
+            .put("notes", notes)
     }
 
     private fun parseSnapshot(data: JSONObject): Snapshot {
@@ -133,16 +148,69 @@ class SyncApi {
                 )
             }
         }
-        val notes = mutableListOf<SyncNote>()
-        data.optJSONArray("notes")?.let { array ->
+        val noteCategories = mutableListOf<SyncNoteCategory>()
+        data.optJSONArray("noteCategories")?.let { array ->
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
-                notes += SyncNote(
-                    item.optString("date"), item.optString("content"),
-                    item.optString("updatedAt"), item.optBoolean("deleted"),
+                val uid = item.optString("uid")
+                if (uid.isBlank()) continue
+                noteCategories += SyncNoteCategory(
+                    uid = uid,
+                    name = item.optString("name"),
+                    parentUid = if (item.isNull("parentUid")) null else item.optString("parentUid").ifBlank { null },
+                    sortOrder = item.optInt("sortOrder"),
+                    updatedAt = item.optString("updatedAt"),
+                    deleted = item.optBoolean("deleted"),
                 )
             }
         }
-        return Snapshot(statuses, todos, notes)
+        val notes = mutableListOf<SyncNote>()
+        var hasLegacyData = false
+        data.optJSONArray("notes")?.let { array ->
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val uid = item.optString("uid")
+                if (uid.isNotBlank()) {
+                    val tags = mutableListOf<String>()
+                    item.optJSONArray("tags")?.let { tagsArray ->
+                        for (j in 0 until tagsArray.length()) {
+                            val tag = tagsArray.optString(j).trim()
+                            if (tag.isNotEmpty()) tags += tag
+                        }
+                    }
+                    notes += SyncNote(
+                        uid = uid,
+                        categoryUid = if (item.isNull("categoryUid")) null else item.optString("categoryUid").ifBlank { null },
+                        title = item.optString("title"),
+                        content = item.optString("content"),
+                        tags = tags,
+                        pinned = item.optBoolean("pinned"),
+                        favorite = item.optBoolean("favorite"),
+                        createdAt = item.optString("createdAt").ifBlank { item.optString("updatedAt") },
+                        updatedAt = item.optString("updatedAt"),
+                        deleted = item.optBoolean("deleted"),
+                    )
+                } else if (item.has("date")) {
+                    // 旧版按日期记事：转换为独立记事，使用稳定 uid 与本地迁移结果对齐
+                    val date = item.optString("date")
+                    if (date.isBlank()) continue
+                    hasLegacyData = true
+                    val stamp = item.optString("updatedAt")
+                    notes += SyncNote(
+                        uid = "legacy-$date",
+                        categoryUid = null,
+                        title = date,
+                        content = item.optString("content"),
+                        tags = emptyList(),
+                        pinned = false,
+                        favorite = false,
+                        createdAt = stamp,
+                        updatedAt = stamp,
+                        deleted = item.optBoolean("deleted"),
+                    )
+                }
+            }
+        }
+        return Snapshot(statuses, todos, noteCategories, notes, hasLegacyData)
     }
 }

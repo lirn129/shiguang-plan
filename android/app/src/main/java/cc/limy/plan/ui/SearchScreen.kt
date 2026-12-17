@@ -20,6 +20,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import cc.limy.plan.data.Note
 import java.time.LocalDate
 
 @Composable
@@ -32,9 +33,15 @@ fun SearchScreen(vm: AppViewModel, state: UiState) {
     val todoResults = if (keyword.isBlank()) emptyList() else state.todos.filter {
         it.title.contains(keyword, ignoreCase = true)
     }.sortedByDescending { it.date }
-    val noteResults = if (keyword.isBlank()) emptyList() else state.notes.filter { (date, content) ->
-        content.contains(keyword, ignoreCase = true) || date.contains(keyword)
-    }.entries.sortedByDescending { it.key }
+    val noteResults = if (keyword.isBlank()) emptyList() else state.notes.filter { note ->
+        note.title.contains(keyword, ignoreCase = true) ||
+            note.content.contains(keyword, ignoreCase = true) ||
+            note.tags.any { it.contains(keyword, ignoreCase = true) }
+    }.sortedWith(
+        compareByDescending<Note> { it.pinned }
+            .thenByDescending { it.updatedAt }
+            .thenByDescending { it.id }
+    )
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -56,7 +63,7 @@ fun SearchScreen(vm: AppViewModel, state: UiState) {
                     modifier = Modifier
                         .weight(1f)
                         .focusRequester(focusRequester),
-                    placeholder = { Text("搜索待办和记事…") },
+                    placeholder = { Text("搜索待办、记事标题、正文、标签…") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -102,15 +109,25 @@ fun SearchScreen(vm: AppViewModel, state: UiState) {
                     }
                     if (noteResults.isNotEmpty()) {
                         item { ResultSection("记事") }
-                        items(noteResults, key = { "n${it.key}" }) { (date, content) ->
-                            val clean = content.replace("\n", " ")
+                        items(noteResults, key = { "n${it.id}" }) { note ->
+                            val clean = note.content.replace("\n", " ")
+                            val title = note.title.trim().ifEmpty { "无标题记事" }
+                            val categoryName = state.noteCategories.firstOrNull { it.id == note.categoryId }?.name ?: "未分类"
+                            val titleMatches = note.title.contains(keyword, ignoreCase = true)
                             ResultRow(
                                 type = "记事",
-                                title = highlight(snippetAround(clean, keyword), keyword),
-                                subtitle = "$date · ${clean.length} 字",
+                                title = highlight(title, keyword),
+                                subtitle = buildString {
+                                    append(categoryName)
+                                    if (note.tags.isNotEmpty()) append(" · #${note.tags.joinToString(" #")}")
+                                    if (!titleMatches && clean.isNotBlank()) {
+                                        append(" · ")
+                                        append(snippetAround(clean, keyword))
+                                    }
+                                },
                                 onClick = {
                                     vm.closeSearch()
-                                    vm.openDay(LocalDate.parse(date), "note")
+                                    vm.openNote(note.id)
                                 },
                             )
                         }

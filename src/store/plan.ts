@@ -25,6 +25,10 @@ import type {
   ColorTheme,
   ConfirmRequest,
   LockConfig,
+  Note,
+  NoteCategory,
+  NoteInput,
+  NotesLayout,
   Status,
   ThemeMode,
   Todo,
@@ -43,7 +47,11 @@ export const state = reactive({
   selectedDate: null as string | null,
   statuses: [] as Status[],
   todos: [] as Todo[],
-  notes: {} as Record<string, string>,
+  noteCategories: [] as NoteCategory[],
+  notes: [] as Note[],
+  notesLayout: 'three' as NotesLayout,
+  notesCategoryFilter: 'all' as 'all' | 'favorite' | 'uncategorized' | number,
+  activeNoteId: null as number | null,
   pendingDayTab: null as 'todos' | 'note' | null,
   theme: 'light' as ThemeMode,
   colorTheme: DEFAULT_COLOR_THEME as ColorTheme,
@@ -116,13 +124,15 @@ export function setColorTheme(colorTheme: ColorTheme): void {
 
 export async function initPlan(): Promise<void> {
   try {
-    const [theme, colorTheme, lockHash, lockSalt, lockIterations] = await Promise.all([
+    const [theme, colorTheme, lockHash, lockSalt, lockIterations, notesLayout] = await Promise.all([
       db.getSetting('theme', ''),
       db.getSetting('colorTheme', ''),
       db.getSetting('lock.hash', ''),
       db.getSetting('lock.salt', ''),
       db.getSetting('lock.iterations', ''),
+      db.getSetting('notes.layout', ''),
     ])
+    state.notesLayout = notesLayout === 'two' ? 'two' : 'three'
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
     applyTheme(theme === 'light' || theme === 'dark' ? theme : prefersDark ? 'dark' : 'light')
     applyColorTheme(isColorTheme(colorTheme) ? colorTheme : DEFAULT_COLOR_THEME)
@@ -155,28 +165,263 @@ export async function initPlan(): Promise<void> {
 }
 
 export async function refresh(): Promise<void> {
-  const [statuses, todos, notes] = await Promise.all([
+  const [statuses, todos, noteCategories, notes] = await Promise.all([
     db.loadStatuses(),
     db.loadTodos(),
+    db.loadNoteCategories(),
     db.loadNotes(),
   ])
   state.statuses = statuses
   state.todos = todos
+  state.noteCategories = noteCategories
   state.notes = notes
 }
 
-export async function saveDailyNote(date: string, content: string): Promise<void> {
-  await db.saveNote(date, content)
-  if (content.trim()) {
-    state.notes[date] = content
-  } else {
-    delete state.notes[date]
-  }
-  scheduleSync()
+function noteNow(): string {
+  return new Date().toISOString()
 }
 
-export function noteFor(date: string): string {
-  return state.notes[date] ?? ''
+const noteSaveTimers = new Map<number, number>()
+
+function scheduleNotePersist(id: number): void {
+  const existing = noteSaveTimers.get(id)
+  if (existing !== undefined) window.clearTimeout(existing)
+  noteSaveTimers.set(
+    id,
+    window.setTimeout(() => {
+      noteSaveTimers.delete(id)
+      void flushNote(id)
+    }, 350),
+  )
+}
+
+async function flushNote(id: number): Promise<void> {
+  const note = state.notes.find((item) => item.id === id)
+  if (!note) return
+  try {
+    await db.saveNote(note)
+    scheduleSync()
+  } catch (error) {
+    notify(`保存记事先败：${errorText(error)}`)
+  }
+}
+
+export async function flushAllNotes(): Promise<void> {
+  const ids = [...noteSaveTimers.keys()]
+  for (const id of ids) {
+    const timer = noteSaveTimers.get(id)
+    if (timer !== undefined) window.clearTimeout(timer)
+    noteSaveTimers.delete(id)
+  }
+  for (const id of ids) await flushNote(id)
+}
+
+export function noteById(id: number | null): Note | undefined {
+  if (id === null) return undefined
+  return state.notes.find((note) => note.id === id)
+}
+
+export function categoryById(id: number | null): NoteCategory | undefined {
+  if (id === null) return undefined
+  return state.noteCategories.find((category) => category.id === id)
+}
+
+export function descendantCategoryIds(id: number): number[] {
+  const result: number[] = []
+  const stack = [id]
+  const seen = new Set<number>()
+  while (stack.length) {
+    const current = stack.pop() as number
+    if (seen.has(current)) continue
+    seen.add(current)
+    result.push(current)
+    for (const category of state.noteCategories) {
+      if (category.parentId === current) stack.push(category.id)
+    }
+  }
+  return result
+}
+
+export function notesCountInCategory(id: number): number {
+  const ids = new Set(descendantCategoryIds(id))
+  return state.notes.filter((note) => note.categoryId !== null && ids.has(note.categoryId)).length
+}
+
+export function setNotesLayout(layout: NotesLayout): void {
+  state.notesLayout = layout
+  void db.setSetting('notes.layout', layout)
+}
+
+export function setNotesCategoryFilter(filter: 'all' | 'favorite' | 'uncategorized' | number): void {
+  state.notesCategoryFilter = filter
+}
+
+export function selectNote(id: number | null): void {
+  state.activeNoteId = id
+}
+
+export function openNote(id: number): void {
+  const note = state.notes.find((item) => item.id === id)
+  if (!note) return
+  state.view = 'notes'
+  state.selectedDate = null
+  state.pendingDayTab = null
+  state.notesCategoryFilter = 'all'
+  state.activeNoteId = id
+}
+
+export async function newNote(categoryId?: number | null): Promise<Note | null> {
+  let targetCategory: number | null
+  if (categoryId !== undefined) {
+    targetCategory = categoryId
+  } else if (typeof state.notesCategoryFilter === 'number') {
+    targetCategory = state.notesCategoryFilter
+  } else if (state.notesCategoryFilter === 'uncategorized') {
+    targetCategory = null
+  } else {
+    targetCategory = null
+  }
+  try {
+    const note = await db.addNote({
+      title: '',
+      content: '',
+      categoryId: targetCategory,
+      tags: [],
+      pinned: false,
+      favorite: false,
+    })
+    state.notes.push(note)
+    if (
+      state.notesCategoryFilter === 'favorite' ||
+      (typeof state.notesCategoryFilter === 'number' && state.notesCategoryFilter !== targetCategory) ||
+      (state.notesCategoryFilter === 'uncategorized' && targetCategory !== null)
+    ) {
+      state.notesCategoryFilter = targetCategory !== null ? targetCategory : 'uncategorized'
+    }
+    state.activeNoteId = note.id
+    state.view = 'notes'
+    state.selectedDate = null
+    state.pendingDayTab = null
+    scheduleSync()
+    return note
+  } catch (error) {
+    notify(`新建记事先败：${errorText(error)}`)
+    return null
+  }
+}
+
+export function updateNote(id: number, patch: Partial<NoteInput>): void {
+  const note = state.notes.find((item) => item.id === id)
+  if (!note) return
+  Object.assign(note, patch)
+  note.updatedAt = noteNow()
+  scheduleNotePersist(id)
+}
+
+export async function removeNote(id: number): Promise<void> {
+  const timer = noteSaveTimers.get(id)
+  if (timer !== undefined) {
+    window.clearTimeout(timer)
+    noteSaveTimers.delete(id)
+  }
+  try {
+    await db.deleteNote(id)
+    state.notes = state.notes.filter((note) => note.id !== id)
+    if (state.activeNoteId === id) state.activeNoteId = null
+    scheduleSync()
+    notify('记事已删除')
+  } catch (error) {
+    notify(`删除记事先败：${errorText(error)}`)
+  }
+}
+
+export async function addNoteCategory(name: string, parentId: number | null): Promise<boolean> {
+  const trimmed = name.trim()
+  if (!trimmed) {
+    notify('请填写分类名称')
+    return false
+  }
+  const siblings = state.noteCategories.filter((category) => category.parentId === parentId)
+  const sortOrder = siblings.reduce((max, category) => Math.max(max, category.sortOrder), -1) + 1
+  try {
+    const category = await db.addNoteCategory({ name: trimmed, parentId, sortOrder })
+    state.noteCategories.push(category)
+    scheduleSync()
+    notify('分类已创建')
+    return true
+  } catch (error) {
+    notify(`创建分类失败：${errorText(error)}`)
+    return false
+  }
+}
+
+export async function updateNoteCategory(
+  id: number,
+  name: string,
+  parentId: number | null,
+): Promise<boolean> {
+  const trimmed = name.trim()
+  if (!trimmed) {
+    notify('请填写分类名称')
+    return false
+  }
+  const category = state.noteCategories.find((item) => item.id === id)
+  if (!category) return false
+  if (parentId !== null && descendantCategoryIds(id).includes(parentId)) {
+    notify('不能把分类移动到它自己或子分类下')
+    return false
+  }
+  try {
+    const updated: NoteCategory = { ...category, name: trimmed, parentId }
+    await db.saveNoteCategory(updated, noteNow())
+    await refresh()
+    scheduleSync()
+    notify('分类已更新')
+    return true
+  } catch (error) {
+    notify(`更新分类失败：${errorText(error)}`)
+    return false
+  }
+}
+
+export function removeNoteCategory(id: number): void {
+  const category = state.noteCategories.find((item) => item.id === id)
+  if (!category) return
+  const ids = descendantCategoryIds(id)
+  const childCount = ids.length - 1
+  const idSet = new Set(ids)
+  const noteCount = state.notes.filter(
+    (note) => note.categoryId !== null && idSet.has(note.categoryId),
+  ).length
+  const suffix = childCount > 0 ? `及其 ${childCount} 个子分类` : ''
+  const message =
+    noteCount > 0
+      ? `删除分类「${category.name}」${suffix}后，该分类下的 ${noteCount} 篇记事将移动到「未分类」。`
+      : `确定删除分类「${category.name}」${suffix}吗？`
+  requestConfirm(
+    {
+      title: '删除分类',
+      message,
+      confirmText: '删除',
+    },
+    () => {
+      void applyRemoveNoteCategory(ids, noteCount)
+    },
+  )
+}
+
+async function applyRemoveNoteCategory(ids: number[], movedNotes: number): Promise<void> {
+  try {
+    await db.deleteNoteCategories(ids)
+    if (typeof state.notesCategoryFilter === 'number' && ids.includes(state.notesCategoryFilter)) {
+      state.notesCategoryFilter = 'uncategorized'
+    }
+    await refresh()
+    scheduleSync()
+    notify(movedNotes > 0 ? `分类已删除，${movedNotes} 篇记事已移至未分类` : '分类已删除')
+  } catch (error) {
+    notify(`删除分类失败：${errorText(error)}`)
+  }
 }
 
 export function statusById(id: number | null): Status | undefined {
@@ -270,7 +515,7 @@ export function setView(view: ViewMode): void {
   const previousView = state.view
   const previousSelected = state.selectedDate
   state.view = view
-  if (view === 'home' || view === 'year' || view === 'week') {
+  if (view === 'home' || view === 'year' || view === 'week' || view === 'notes') {
     state.selectedDate = null
     state.pendingDayTab = null
   }
@@ -292,7 +537,7 @@ export function goHome(): void {
 }
 
 export function navigate(delta: number): void {
-  if (state.view === 'home') return
+  if (state.view === 'home' || state.view === 'notes') return
 
   if (state.view === 'year') {
     state.year += delta
@@ -353,11 +598,6 @@ export function openDate(key: string): void {
 
 export function openDayTodo(key: string): void {
   openDate(key)
-}
-
-export function openDayNote(key: string): void {
-  openDate(key)
-  state.pendingDayTab = 'note'
 }
 
 export function openMonth(year: number, month: number): void {
@@ -431,6 +671,7 @@ export async function syncNow(): Promise<void> {
   state.syncStatus = 'syncing'
   state.syncMessage = ''
   try {
+    await flushAllNotes()
     const local = await exportSnapshot()
     const result = await syncWithServer(state.session.server, state.session.token, local)
     if (result.pushed || result.replace || result.localChanged) {
@@ -665,7 +906,7 @@ export function closeDataTransfer(): void {
 
 export async function exportData(): Promise<void> {
   try {
-    const backup = makeBackup(state.statuses, state.todos, state.notes)
+    const backup = makeBackup(state.statuses, state.todos, state.noteCategories, state.notes)
     const saved = await saveBackupFile(backup)
     if (saved) notify('备份已导出')
   } catch (error) {
@@ -683,12 +924,12 @@ export async function importDataFromText(text: string): Promise<void> {
   }
 
   const todoCount = backup.todos.length
-  const noteCount = Object.keys(backup.notes).length
+  const noteCount = backup.notes.length
   requestConfirm(
     {
       title: '导入备份',
       message:
-        `将导入 ${backup.statuses.length} 个状态、${todoCount} 条待办、${noteCount} 篇记事，并覆盖当前全部数据。` +
+        `将导入 ${backup.statuses.length} 个状态、${todoCount} 条待办、${backup.noteCategories.length} 个记事分类、${noteCount} 篇记事，并覆盖当前全部数据。` +
         (state.storageMode === 'remote'
           ? '当前开启了远程同步，导入后这些数据会与云端合并，可能出现重复；建议先切换到「仅本机」再导入。'
           : '') +
@@ -703,13 +944,13 @@ export async function importDataFromText(text: string): Promise<void> {
 
 async function applyImport(backup: BackupData): Promise<void> {
   try {
-    await db.replaceAllData(backup.statuses, backup.todos, backup.notes)
+    await db.replaceAllData(backup.statuses, backup.todos, backup.noteCategories, backup.notes)
     closeDayPanel()
     await refresh()
     scheduleSync()
     state.dataTransferOpen = false
     notify(
-      `已导入 ${backup.todos.length} 条待办、${Object.keys(backup.notes).length} 篇记事`,
+      `已导入 ${backup.todos.length} 条待办、${backup.notes.length} 篇记事`,
     )
   } catch (error) {
     notify(`导入失败：${errorText(error)}`)

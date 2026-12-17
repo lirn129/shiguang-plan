@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.ViewWeek
 import androidx.compose.material3.*
@@ -49,6 +50,11 @@ fun AppRoot(vm: AppViewModel) {
                 state.settingsOpen -> vm.closeSettings()
                 state.authOpen -> vm.closeAuth()
             }
+        }
+        BackHandler(
+            enabled = !overlay && state.view == ViewMode.NOTES && state.activeNoteId != null,
+        ) {
+            vm.selectNote(null)
         }
 
         Box(Modifier.fillMaxSize()) {
@@ -122,6 +128,7 @@ private fun MainScaffold(vm: AppViewModel, state: UiState) {
                 ViewMode.WEEK -> WeekScreen(vm, state)
                 ViewMode.MONTH -> MonthScreen(vm, state)
                 ViewMode.YEAR -> YearScreen(vm, state)
+                ViewMode.NOTES -> NotesScreen(vm, state)
             }
         }
     }
@@ -229,6 +236,7 @@ private fun AppBottomBar(vm: AppViewModel, state: UiState) {
             Triple(ViewMode.WEEK, "周", Icons.Rounded.ViewWeek),
             Triple(ViewMode.MONTH, "月", Icons.Rounded.CalendarMonth),
             Triple(ViewMode.YEAR, "年", Icons.Rounded.CalendarToday),
+            Triple(ViewMode.NOTES, "记事", Icons.Rounded.EditNote),
         )
         items.forEach { (view, label, icon) ->
             NavigationBarItem(

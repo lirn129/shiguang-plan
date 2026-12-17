@@ -9,6 +9,9 @@ import cc.limy.plan.data.Backup
 import cc.limy.plan.data.COLOR_THEMES
 import cc.limy.plan.data.ColorTheme
 import cc.limy.plan.data.Db
+import cc.limy.plan.data.Note
+import cc.limy.plan.data.NoteCategory
+import cc.limy.plan.data.NoteInput
 import cc.limy.plan.data.Prefs
 import cc.limy.plan.data.Session
 import cc.limy.plan.data.Status
@@ -30,7 +33,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-enum class ViewMode { HOME, WEEK, MONTH, YEAR }
+enum class ViewMode { HOME, WEEK, MONTH, YEAR, NOTES }
 enum class SyncState { IDLE, SYNCING, ERROR }
 
 data class UiState(
@@ -38,13 +41,14 @@ data class UiState(
     val locked: Boolean = false,
     val statuses: List<Status> = emptyList(),
     val todos: List<Todo> = emptyList(),
-    val notes: Map<String, String> = emptyMap(),
+    val noteCategories: List<NoteCategory> = emptyList(),
+    val notes: List<Note> = emptyList(),
+    val activeNoteId: Long? = null,
     val year: Int = LocalDate.now().year,
     val month: Int = LocalDate.now().monthValue,
     val weekStart: LocalDate = weekStartOf(LocalDate.now()),
     val view: ViewMode = ViewMode.HOME,
     val selectedDate: String? = null,
-    val dayTab: String = "todos",
     val searchOpen: Boolean = false,
     val settingsOpen: Boolean = false,
     val authOpen: Boolean = false,
@@ -59,6 +63,20 @@ data class UiState(
     val pinEnabled: Boolean = false,
     val toast: String? = null,
 )
+
+fun categoryDescendantIds(categories: List<NoteCategory>, id: Long): List<Long> {
+    val result = mutableListOf<Long>()
+    val stack = ArrayDeque<Long>()
+    stack.add(id)
+    val seen = mutableSetOf<Long>()
+    while (stack.isNotEmpty()) {
+        val current = stack.removeLast()
+        if (!seen.add(current)) continue
+        result += current
+        categories.filter { it.parentId == current }.forEach { stack.add(it.id) }
+    }
+    return result
+}
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
@@ -84,6 +102,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var syncJob: Job? = null
     private var pushJob: Job? = null
     private var pendingSync = false
+    private val noteSaveJobs = mutableMapOf<Long, Job>()
 
     init {
         refreshFromDb()
@@ -107,15 +126,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshFromDb() {
         viewModelScope.launch {
             val data = withContext(Dispatchers.IO) {
-                Triple(db.loadStatuses(), db.loadTodos(), db.loadNotes())
+                DbData(db.loadStatuses(), db.loadTodos(), db.loadNoteCategories(), db.loadNotes())
             }
             _state.update {
                 it.copy(
                     ready = true,
                     locked = prefs.pinEnabled,
-                    statuses = data.first,
-                    todos = data.second,
-                    notes = data.third,
+                    statuses = data.statuses,
+                    todos = data.todos,
+                    noteCategories = data.categories,
+                    notes = data.notes,
                     pinEnabled = prefs.pinEnabled,
                     storageMode = prefs.storageMode,
                     session = prefs.session,
@@ -132,11 +152,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private data class DbData(
+        val statuses: List<Status>,
+        val todos: List<Todo>,
+        val categories: List<NoteCategory>,
+        val notes: List<Note>,
+    )
+
     private suspend fun reloadFromDb() {
         val data = withContext(Dispatchers.IO) {
-            Triple(db.loadStatuses(), db.loadTodos(), db.loadNotes())
+            DbData(db.loadStatuses(), db.loadTodos(), db.loadNoteCategories(), db.loadNotes())
         }
-        _state.update { it.copy(statuses = data.first, todos = data.second, notes = data.third) }
+        _state.update {
+            it.copy(
+                statuses = data.statuses,
+                todos = data.todos,
+                noteCategories = data.categories,
+                notes = data.notes,
+            )
+        }
+    }
+
+    private suspend fun reloadNotesFromDb() {
+        val (categories, notes) = withContext(Dispatchers.IO) {
+            Pair(db.loadNoteCategories(), db.loadNotes())
+        }
+        _state.update { it.copy(noteCategories = categories, notes = notes) }
     }
 
     fun consumeToast() = _state.update { it.copy(toast = null) }
@@ -154,13 +195,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
             else -> current.weekStart
         }
-        _state.update { it.copy(view = view, selectedDate = null, weekStart = weekStart, searchOpen = false) }
+        _state.update {
+            it.copy(
+                view = view,
+                selectedDate = null,
+                weekStart = weekStart,
+                searchOpen = false,
+                activeNoteId = if (view == ViewMode.NOTES) it.activeNoteId else null,
+            )
+        }
     }
 
     fun navigate(delta: Int) {
         val current = _state.value
         when (current.view) {
-            ViewMode.HOME -> Unit
+            ViewMode.HOME, ViewMode.NOTES -> Unit
             ViewMode.WEEK -> {
                 val start = current.weekStart.plusWeeks(delta.toLong())
                 _state.update { it.copy(weekStart = start, year = start.year, month = start.monthValue) }
@@ -180,10 +229,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun openDay(date: LocalDate, tab: String = "todos") = _state.update {
+    fun openDay(date: LocalDate) = _state.update {
         it.copy(
             selectedDate = date.toString(),
-            dayTab = tab,
             year = date.year,
             month = date.monthValue,
         )
@@ -202,7 +250,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun openAuth() = _state.update { it.copy(authOpen = true, settingsOpen = false) }
     fun closeAuth() = _state.update { it.copy(authOpen = false) }
 
-    // ---------- data mutations ----------
+    // ---------- todos & statuses ----------
     private fun mutate(block: () -> Unit) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { block() }
@@ -226,18 +274,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toast("待办已删除")
     }
 
-    fun saveNote(date: String, content: String) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { db.saveNote(date, content) }
-            _state.update {
-                val notes = it.notes.toMutableMap()
-                if (content.isBlank()) notes.remove(date) else notes[date] = content
-                it.copy(notes = notes)
-            }
-            schedulePush()
-        }
-    }
-
     fun addStatus(name: String, color: String) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
@@ -253,6 +289,156 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteStatus(id: Long) {
         mutate { db.deleteStatus(id) }
         toast("状态已删除")
+    }
+
+    // ---------- notes ----------
+    fun openNote(id: Long) = _state.update {
+        it.copy(
+            view = ViewMode.NOTES,
+            selectedDate = null,
+            activeNoteId = id,
+            searchOpen = false,
+        )
+    }
+
+    fun selectNote(id: Long?) = _state.update { it.copy(activeNoteId = id) }
+
+    fun createNote(categoryId: Long? = null) {
+        viewModelScope.launch {
+            try {
+                val note = withContext(Dispatchers.IO) {
+                    db.addNote(NoteInput("", "", categoryId, emptyList(), false, false))
+                }
+                _state.update {
+                    it.copy(
+                        notes = listOf(note) + it.notes,
+                        view = ViewMode.NOTES,
+                        activeNoteId = note.id,
+                        selectedDate = null,
+                        searchOpen = false,
+                    )
+                }
+                schedulePush()
+            } catch (error: Exception) {
+                toast("新建记事失败：${error.message}")
+            }
+        }
+    }
+
+    fun updateNote(id: Long, transform: (Note) -> Note) {
+        val current = _state.value.notes.firstOrNull { it.id == id } ?: return
+        val updated = transform(current).copy(updatedAt = Db.nowIso())
+        _state.update { state ->
+            state.copy(notes = state.notes.map { if (it.id == id) updated else it })
+        }
+        noteSaveJobs[id]?.cancel()
+        noteSaveJobs[id] = viewModelScope.launch {
+            delay(300)
+            withContext(Dispatchers.IO) { db.saveNote(updated, updated.updatedAt) }
+            schedulePush()
+        }
+    }
+
+    fun updateNoteTitle(id: Long, title: String) = updateNote(id) { it.copy(title = title) }
+
+    fun updateNoteContent(id: Long, content: String) = updateNote(id) { it.copy(content = content) }
+
+    fun toggleNotePinned(id: Long) = updateNote(id) { it.copy(pinned = !it.pinned) }
+
+    fun toggleNoteFavorite(id: Long) = updateNote(id) { it.copy(favorite = !it.favorite) }
+
+    fun moveNoteToCategory(id: Long, categoryId: Long?) = updateNote(id) { it.copy(categoryId = categoryId) }
+
+    fun addNoteTag(id: Long, rawTag: String) {
+        val tag = rawTag.trim().replace(Regex("^#+"), "").trim().take(24)
+        if (tag.isEmpty()) return
+        updateNote(id) { note ->
+            if (note.tags.contains(tag)) note else note.copy(tags = note.tags + tag)
+        }
+    }
+
+    fun removeNoteTag(id: Long, tag: String) = updateNote(id) { note ->
+        note.copy(tags = note.tags.filter { it != tag })
+    }
+
+    fun deleteNote(id: Long) {
+        noteSaveJobs.remove(id)?.cancel()
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { db.deleteNote(id) }
+                _state.update { state ->
+                    val remaining = state.notes.filter { it.id != id }
+                    state.copy(
+                        notes = remaining,
+                        activeNoteId = if (state.activeNoteId == id) null else state.activeNoteId,
+                    )
+                }
+                schedulePush()
+                toast("记事已删除")
+            } catch (error: Exception) {
+                toast("删除记事失败：${error.message}")
+            }
+        }
+    }
+
+    suspend fun createNoteCategory(name: String, parentId: Long?): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            toast("请填写分类名称")
+            return false
+        }
+        val sortOrder = _state.value.noteCategories
+            .filter { it.parentId == parentId }
+            .maxOfOrNull { it.sortOrder }?.plus(1) ?: 0
+        return try {
+            val category = withContext(Dispatchers.IO) {
+                db.addNoteCategory(trimmed, parentId, sortOrder)
+            }
+            _state.update { it.copy(noteCategories = it.noteCategories + category) }
+            schedulePush()
+            true
+        } catch (error: Exception) {
+            toast("创建分类失败：${error.message}")
+            false
+        }
+    }
+
+    suspend fun updateNoteCategory(id: Long, name: String, parentId: Long?): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) {
+            toast("请填写分类名称")
+            return false
+        }
+        val categories = _state.value.noteCategories
+        val category = categories.firstOrNull { it.id == id } ?: return false
+        if (parentId != null && categoryDescendantIds(categories, id).contains(parentId)) {
+            toast("不能把分类移动到它自己或子分类下")
+            return false
+        }
+        return try {
+            val updated = category.copy(name = trimmed, parentId = parentId, updatedAt = Db.nowIso())
+            withContext(Dispatchers.IO) { db.saveNoteCategory(updated) }
+            _state.update { state ->
+                state.copy(noteCategories = state.noteCategories.map { if (it.id == id) updated else it })
+            }
+            schedulePush()
+            true
+        } catch (error: Exception) {
+            toast("更新分类失败：${error.message}")
+            false
+        }
+    }
+
+    suspend fun deleteNoteCategory(id: Long) {
+        val categories = _state.value.noteCategories
+        val ids = categoryDescendantIds(categories, id)
+        try {
+            withContext(Dispatchers.IO) { db.deleteNoteCategories(ids) }
+            reloadNotesFromDb()
+            schedulePush()
+        } catch (error: Exception) {
+            toast("删除分类失败：${error.message}")
+        }
     }
 
     // ---------- theme ----------
@@ -426,11 +612,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- backup ----------
-    fun backupJson(): String = Backup.export(_state.value.statuses, _state.value.todos, _state.value.notes)
+    fun backupJson(): String {
+        val state = _state.value
+        return Backup.export(state.statuses, state.todos, state.noteCategories, state.notes)
+    }
 
     suspend fun importBackup(text: String) {
         val data = Backup.parse(text)
-        withContext(Dispatchers.IO) { db.replaceAllData(data.statuses, data.todos, data.notes) }
+        withContext(Dispatchers.IO) {
+            db.replaceAllData(data.statuses, data.todos, data.noteCategories, data.notes)
+        }
         reloadFromDb()
         schedulePush()
         toast("已导入 ${data.todos.size} 条待办、${data.notes.size} 篇记事")

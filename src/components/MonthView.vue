@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, PencilLine, Plus } from '@lucide/vue'
+import { Check, Plus } from '@lucide/vue'
 import {
   monthGrid,
   monthOf,
@@ -10,26 +10,19 @@ import {
   type DayCell,
 } from '../lib/date'
 import type { Todo } from '../types'
-import { openDayNote, openDayTodo, state, todoColor, todosFor } from '../store/plan'
+import { openDayTodo, state, todoColor, todosFor } from '../store/plan'
 
 interface DayView extends DayCell {
   todos: Todo[]
-  note: boolean
-  noteText: string
 }
 
 const today = todayKey()
 
 const cells = computed<DayView[]>(() =>
-  monthGrid(state.year, state.month).map((cell) => {
-    const noteText = state.notes[cell.key]?.trim() ?? ''
-    return {
-      ...cell,
-      todos: todosFor(cell.key),
-      note: Boolean(noteText),
-      noteText,
-    }
-  }),
+  monthGrid(state.year, state.month).map((cell) => ({
+    ...cell,
+    todos: todosFor(cell.key),
+  })),
 )
 
 const monthTodos = computed(() => cells.value.reduce((total, cell) => total + cell.todos.length, 0))
@@ -38,19 +31,11 @@ function cellTitle(cell: DayView): string {
   const date = `${yearOf(cell.key)}年${monthOf(cell.key)}月${cell.day}日`
   const parts = [date]
   if (cell.todos.length) parts.push(`${cell.todos.length} 项待办`)
-  if (cell.note) {
-    const summary = noteSummary(cell)
-    parts.push(`记事：${summary.length > 50 ? `${summary.slice(0, 50)}…` : summary}`)
-  }
   return parts.join(' · ')
 }
 
 function visibleTodos(cell: DayView): Todo[] {
   return cell.todos.slice(0, 3)
-}
-
-function noteSummary(cell: DayView): string {
-  return cell.noteText.replace(/\s+/g, ' ')
 }
 </script>
 
@@ -91,14 +76,6 @@ function noteSummary(cell: DayView): string {
           <span class="date-num">{{ cell.day }}</span>
           <span v-if="cell.key === today" class="today-chip">今天</span>
           <button
-            v-if="cell.inMonth && cell.note"
-            class="note-mark"
-            title="打开当日记事"
-            @click.stop="openDayNote(cell.key)"
-          >
-            <PencilLine :size="11" :stroke-width="1.9" />
-          </button>
-          <button
             v-if="cell.inMonth"
             class="quick-add"
             title="添加待办"
@@ -127,16 +104,6 @@ function noteSummary(cell: DayView): string {
             +{{ cell.todos.length - 3 }} 项
           </span>
         </div>
-
-        <button
-          v-else-if="cell.inMonth && cell.note"
-          class="note-preview"
-          :title="noteSummary(cell)"
-          @click.stop="openDayNote(cell.key)"
-        >
-          <PencilLine class="note-preview-icon" :size="11" :stroke-width="1.9" />
-          <span class="note-preview-text">{{ noteSummary(cell) }}</span>
-        </button>
 
         <span v-else-if="cell.inMonth" class="empty-hint">空闲</span>
       </div>

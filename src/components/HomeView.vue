@@ -26,9 +26,11 @@ import {
 } from '../lib/date'
 import type { Todo } from '../types'
 import {
-  openDayNote,
+  categoryById,
+  newNote,
   openDayTodo,
   openMonth,
+  openNote,
   setTodoDone,
   setView,
   state,
@@ -72,30 +74,7 @@ const quote = QUOTES[dayOfYear % QUOTES.length]
 const todayTodos = computed(() => todosFor(today))
 const completedToday = computed(() => todayTodos.value.filter((todo) => todo.done).length)
 const remainingToday = computed(() => todayTodos.value.filter((todo) => !todo.done).length)
-const todayNote = computed(() => state.notes[today] ?? '')
-
-const todayNotePreview = computed(() => {
-  const text = todayNote.value.trim()
-  if (!text) return ''
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .slice(0, 4)
-    .join('\n')
-})
-
-// 待办越多，记事预览留的行数越少，避免把面板撑太满
-const notePreviewLines = computed(() => {
-  const count = todayTodos.value.length
-  if (count === 0) return 4
-  if (count <= 2) return 3
-  return 2
-})
-
-const hasTodayContent = computed(
-  () => todayTodos.value.length > 0 || todayNote.value.trim().length > 0,
-)
+const hasTodayContent = computed(() => todayTodos.value.length > 0)
 
 const monthTodos = computed(() =>
   state.todos.filter(
@@ -104,15 +83,7 @@ const monthTodos = computed(() =>
 )
 const monthTotal = computed(() => monthTodos.value.length)
 const monthDone = computed(() => monthTodos.value.filter((todo) => todo.done).length)
-const monthNoteDays = computed(
-  () =>
-    Object.entries(state.notes).filter(
-      ([date, content]) =>
-        yearOf(date) === currentYear &&
-        monthOf(date) === currentMonth &&
-        content.trim().length > 0,
-    ).length,
-)
+const totalNotes = computed(() => state.notes.length)
 
 interface StatusCount {
   id: number
@@ -146,14 +117,12 @@ function percent(count: number): number {
 
 interface HomeDay extends DayCell {
   todos: Todo[]
-  note: boolean
 }
 
 const monthCells = computed<HomeDay[]>(() => {
   const cells = monthGrid(currentYear, currentMonth).map((cell) => ({
     ...cell,
     todos: todosFor(cell.key),
-    note: Boolean(state.notes[cell.key]?.trim()),
   }))
   const lastInMonth = cells.reduce((last, cell, index) => (cell.inMonth ? index : last), 0)
   const weeks = Math.ceil((lastInMonth + 1) / 7)
@@ -188,18 +157,27 @@ const upcomingGroups = computed<UpcomingGroup[]>(() => {
 })
 
 interface RecentNote {
-  date: string
+  id: number
+  title: string
   snippet: string
+  meta: string
 }
 
 const recentNotes = computed<RecentNote[]>(() =>
-  Object.entries(state.notes)
-    .filter(([, content]) => content.trim().length > 0)
-    .sort(([a], [b]) => b.localeCompare(a))
+  [...state.notes]
+    .filter((note) => note.title.trim().length > 0 || note.content.trim().length > 0)
+    .sort(
+      (a, b) =>
+        Number(b.pinned) - Number(a.pinned) ||
+        b.updatedAt.localeCompare(a.updatedAt) ||
+        b.id - a.id,
+    )
     .slice(0, 5)
-    .map(([date, content]) => ({
-      date,
-      snippet: content.replace(/\s+/g, ' ').trim(),
+    .map((note) => ({
+      id: note.id,
+      title: note.title.trim() || '无标题记事',
+      snippet: note.content.replace(/\s+/g, ' ').trim() || '（空记事）',
+      meta: categoryById(note.categoryId)?.name ?? '未分类',
     })),
 )
 
@@ -225,8 +203,8 @@ function openTodayTodo(): void {
   openDayTodo(today)
 }
 
-function openTodayNote(): void {
-  openDayNote(today)
+function openNewNote(): void {
+  void newNote()
 }
 </script>
 
@@ -254,7 +232,7 @@ function openTodayNote(): void {
               <ListTodo :size="16" :stroke-width="2.1" />
               新建待办
             </button>
-            <button class="ghost-btn" @click="openTodayNote">
+            <button class="ghost-btn" @click="openNewNote">
               <PencilLine :size="16" :stroke-width="1.9" />
               新建记事
             </button>
@@ -329,25 +307,6 @@ function openTodayNote(): void {
                   添加待办
                 </button>
               </div>
-
-              <button
-                class="today-note"
-                :class="{ filled: Boolean(todayNote) }"
-                @click="openTodayNote"
-              >
-                <span class="today-note-icon">
-                  <PencilLine :size="13" :stroke-width="2" />
-                </span>
-                <span class="today-note-main">
-                  <span class="today-note-label">
-                    {{ todayNote ? '今日记事' : '写今日记事' }}
-                  </span>
-                  <span class="today-note-preview" :style="{ '--note-lines': notePreviewLines }">
-                    {{ todayNote ? todayNotePreview : '记下今天的心情、想法或一句话…' }}
-                  </span>
-                </span>
-                <ArrowRight :size="13" :stroke-width="2" />
-              </button>
             </div>
           </section>
 
@@ -443,7 +402,6 @@ function openTodayNote(): void {
                       :style="{ background: todoColor(todo.statusId) }"
                     ></i>
                   </span>
-                  <span v-if="cell.inMonth && cell.note" class="mini-note"></span>
                 </button>
               </div>
 
@@ -457,8 +415,8 @@ function openTodayNote(): void {
                   <span>已完成</span>
                 </div>
                 <div class="stat">
-                  <b>{{ monthNoteDays }}</b>
-                  <span>有记事</span>
+                  <b>{{ totalNotes }}</b>
+                  <span>全部记事</span>
                 </div>
               </div>
 
@@ -489,26 +447,27 @@ function openTodayNote(): void {
                 <PencilLine :size="13" :stroke-width="2.1" />
                 最近记事
               </div>
-              <span class="panel-hint">{{ recentNotes.length }} 篇</span>
+              <button class="panel-link" @click="setView('notes')">
+                全部
+                <ArrowRight :size="12" :stroke-width="2" />
+              </button>
             </header>
             <div class="panel-body notes-body">
               <button
                 v-for="item in recentNotes"
-                :key="item.date"
+                :key="item.id"
                 class="note-item"
-                @click="openDayNote(item.date)"
+                @click="openNote(item.id)"
               >
                 <span class="note-icon"><PencilLine :size="12" :stroke-width="2" /></span>
                 <span class="note-main">
-                  <span class="note-date">
-                    {{ monthOf(item.date) }}月{{ dayOf(item.date) }}日 · {{ weekdayCn(item.date) }}
-                  </span>
+                  <span class="note-date">{{ item.title }}</span>
                   <span class="note-snippet">{{ item.snippet }}</span>
                 </span>
               </button>
               <div v-if="!recentNotes.length" class="notes-empty">
                 <PencilLine :size="16" :stroke-width="1.5" />
-                <span>还没有记事，写下今天的第一句吧。</span>
+                <span>还没有记事，去写下第一篇吧。</span>
               </div>
             </div>
           </section>

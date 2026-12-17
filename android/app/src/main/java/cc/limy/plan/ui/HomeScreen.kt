@@ -13,6 +13,8 @@ import androidx.compose.material.icons.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import cc.limy.plan.data.Note
 import cc.limy.plan.data.Todo
 import cc.limy.plan.data.todayKey
 import java.time.LocalDate
@@ -78,7 +81,7 @@ fun HomeScreen(vm: AppViewModel, state: UiState) {
                 doneCount = doneToday,
                 monthCount = monthTodos,
                 onAddTodo = { vm.openDay(today) },
-                onAddNote = { vm.openDay(today, "note") },
+                onAddNote = { vm.createNote() },
                 onOpenMonth = { vm.setView(ViewMode.MONTH) },
                 onOpenYear = { vm.setView(ViewMode.YEAR) },
             )
@@ -92,10 +95,7 @@ fun HomeScreen(vm: AppViewModel, state: UiState) {
             )
         }
         item {
-            NoteCard(
-                note = state.notes[todayKey].orEmpty(),
-                onClick = { vm.openDay(today, "note") },
-            )
+            RecentNotesCard(vm, state)
         }
         item {
             MiniMonthCard(
@@ -187,7 +187,7 @@ private fun HeroCard(
             OutlinedButton(onClick = onAddNote, shape = RoundedCornerShape(12.dp)) {
                 Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("写记事")
+                Text("新建记事")
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -239,39 +239,106 @@ private fun TodayCard(vm: AppViewModel, state: UiState, today: LocalDate, todos:
 }
 
 @Composable
-private fun NoteCard(note: String, onClick: () -> Unit) {
-    ShiguangCard(onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                Box(Modifier.padding(8.dp)) {
+private fun RecentNotesCard(vm: AppViewModel, state: UiState) {
+    val notes = state.notes
+        .filter { it.title.isNotBlank() || it.content.isNotBlank() }
+        .sortedWith(
+            compareByDescending<Note> { it.pinned }
+                .thenByDescending { it.updatedAt }
+                .thenByDescending { it.id }
+        )
+        .take(4)
+    ShiguangCard {
+        SectionTitle(
+            "最近记事",
+            if (notes.isEmpty()) "还没有记事" else "${state.notes.size} 篇",
+            action = {
+                TextButton(onClick = { vm.setView(ViewMode.NOTES) }) {
+                    Text("全部", style = MaterialTheme.typography.labelMedium)
+                    Icon(
+                        Icons.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            },
+        )
+        Spacer(Modifier.height(6.dp))
+        if (notes.isEmpty()) {
+            EmptyState(
+                icon = {
                     Icon(
                         Icons.Rounded.EditNote,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(17.dp),
+                        tint = MaterialTheme.colorScheme.primary,
                     )
+                },
+                title = "还没有记事",
+                text = "记事不再绑定日期，随时记录想法与笔记。",
+            )
+        } else {
+            notes.forEach { note ->
+                val categoryName = state.noteCategories.firstOrNull { it.id == note.categoryId }?.name ?: "未分类"
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { vm.openNote(note.id) }
+                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Box(Modifier.padding(7.dp)) {
+                            Icon(
+                                Icons.Rounded.EditNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (note.pinned) {
+                                Icon(
+                                    Icons.Rounded.PushPin,
+                                    contentDescription = "已置顶",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Spacer(Modifier.width(3.dp))
+                            }
+                            Text(
+                                note.title.trim().ifEmpty { "无标题记事" },
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (note.favorite) {
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    Icons.Rounded.Star,
+                                    contentDescription = "已收藏",
+                                    tint = Color(0xFFF59E0B),
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            "${note.content.replace(Regex("\\s+"), " ").trim().ifEmpty { "暂无内容" }} · $categoryName",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (note.isBlank()) "写今日记事" else "今日记事",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    note.ifBlank { "记下今天的心情、想法或一句话…" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                )
-            }
-            Icon(
-                Icons.Rounded.ArrowForward,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
         }
     }
 }
@@ -311,7 +378,6 @@ private fun MiniMonthCard(
                     val inMonth = date.monthValue == month
                     val isToday = date == LocalDate.now()
                     val todosHere = state.todos.filter { it.date == date.toString() && !it.done }
-                    val hasNote = state.notes[date.toString()]?.isNotBlank() == true
                     Box(
                         Modifier
                             .weight(1f)
@@ -334,7 +400,7 @@ private fun MiniMonthCard(
                                     else -> MaterialTheme.colorScheme.onSurface
                                 },
                             )
-                            if (inMonth && (todosHere.isNotEmpty() || hasNote)) {
+                            if (inMonth && todosHere.isNotEmpty()) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(1.5.dp)) {
                                     todosHere.take(3).forEach { todo ->
                                         val color = statusColor(state.statuses, todo.statusId) ?: MaterialTheme.colorScheme.primary
@@ -343,17 +409,6 @@ private fun MiniMonthCard(
                                                 .size(3.dp)
                                                 .clip(CircleShape)
                                                 .background(if (isToday) MaterialTheme.colorScheme.onPrimary else color)
-                                        )
-                                    }
-                                    if (hasNote) {
-                                        Box(
-                                            Modifier
-                                                .size(3.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isToday) MaterialTheme.colorScheme.onPrimary
-                                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                                )
                                         )
                                     }
                                 }

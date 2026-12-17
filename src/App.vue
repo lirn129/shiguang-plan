@@ -6,6 +6,7 @@ import HomeView from './components/HomeView.vue'
 import WeekView from './components/WeekView.vue'
 import YearView from './components/YearView.vue'
 import MonthView from './components/MonthView.vue'
+import NotesView from './components/NotesView.vue'
 import DayPanel from './components/DayPanel.vue'
 import StatusManager from './components/StatusManager.vue'
 import SearchDialog from './components/SearchDialog.vue'
@@ -26,6 +27,7 @@ import {
   closeStatusManager,
   closeSyncSettings,
   closeThemeSettings,
+  flushAllNotes,
   initPlan,
   openSearch,
   state,
@@ -78,13 +80,15 @@ onMounted(() => {
       .then(async ({ getCurrentWindow }) => {
         const win = getCurrentWindow()
         unlistenClose = await win.onCloseRequested(async (event) => {
-          if (state.storageMode !== 'remote' || !state.session) return
           event.preventDefault()
-          // 关窗前尽力把最后一条改动推上去，最多等 2.5 秒
-          await Promise.race([
-            syncNow().catch(() => undefined),
-            new Promise((resolve) => window.setTimeout(resolve, 2500)),
-          ])
+          await flushAllNotes().catch(() => undefined)
+          if (state.storageMode === 'remote' && state.session) {
+            // 关窗前尽力把最后一条改动推上去，最多等 2.5 秒
+            await Promise.race([
+              syncNow().catch(() => undefined),
+              new Promise((resolve) => window.setTimeout(resolve, 2500)),
+            ])
+          }
           await win.destroy()
         })
       })
@@ -122,7 +126,8 @@ onUnmounted(() => {
             <HomeView v-if="state.view === 'home'" key="home" />
             <WeekView v-else-if="state.view === 'week'" key="week" />
             <MonthView v-else-if="state.view === 'month'" key="month" />
-            <YearView v-else key="year" />
+            <YearView v-else-if="state.view === 'year'" key="year" />
+            <NotesView v-else key="notes" />
           </Transition>
         </main>
         <DayPanel />
