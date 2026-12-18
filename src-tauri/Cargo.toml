@@ -1,6 +1,6 @@
 [package]
 name = "shiguang-plan"
-version = "0.5.0"
+version = "0.5.1"
 description = "时光计划 - 轻盈的个人记事与待办应用"
 authors = ["limy"]
 edition = "2024"

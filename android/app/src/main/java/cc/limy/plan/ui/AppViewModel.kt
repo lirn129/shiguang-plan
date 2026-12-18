@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.LocalTime
@@ -103,6 +104,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var pushJob: Job? = null
     private var pendingSync = false
     private val noteSaveJobs = mutableMapOf<Long, Job>()
+    // 本地数据版本号：每次本地修改递增，避免同步结果覆盖同步期间的新编辑
+    private var localVersion = 0L
 
     init {
         refreshFromDb()
@@ -159,16 +162,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val notes: List<Note>,
     )
 
+    private fun pendingNoteOverrides(): Map<Long, Note> {
+        if (noteSaveJobs.isEmpty()) return emptyMap()
+        val result = mutableMapOf<Long, Note>()
+        for (id in noteSaveJobs.keys) {
+            _state.value.notes.firstOrNull { it.id == id }?.let { result[id] = it }
+        }
+        return result
+    }
+
+    private fun mergePendingNotes(loaded: List<Note>, pending: Map<Long, Note>): List<Note> {
+        if (pending.isEmpty()) return loaded
+        val merged = loaded.map { pending[it.id] ?: it }.toMutableList()
+        for ((id, note) in pending) {
+            if (merged.none { it.id == id }) merged.add(note)
+        }
+        return merged
+    }
+
     private suspend fun reloadFromDb() {
         val data = withContext(Dispatchers.IO) {
             DbData(db.loadStatuses(), db.loadTodos(), db.loadNoteCategories(), db.loadNotes())
         }
+        val pending = pendingNoteOverrides()
         _state.update {
             it.copy(
                 statuses = data.statuses,
                 todos = data.todos,
                 noteCategories = data.categories,
-                notes = data.notes,
+                notes = mergePendingNotes(data.notes, pending),
             )
         }
     }
@@ -177,7 +199,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val (categories, notes) = withContext(Dispatchers.IO) {
             Pair(db.loadNoteCategories(), db.loadNotes())
         }
-        _state.update { it.copy(noteCategories = categories, notes = notes) }
+        val pending = pendingNoteOverrides()
+        _state.update { it.copy(noteCategories = categories, notes = mergePendingNotes(notes, pending)) }
+    }
+
+    private suspend fun flushPendingNoteSaves() {
+        val activeIds = noteSaveJobs.filterValues { it.isActive }.keys.toList()
+        if (activeIds.isEmpty()) return
+        for (id in activeIds) {
+            noteSaveJobs.remove(id)?.cancel()
+        }
+        for (id in activeIds) {
+            val note = _state.value.notes.firstOrNull { it.id == id } ?: continue
+            withContext(Dispatchers.IO) { db.saveNote(note, note.updatedAt) }
+        }
     }
 
     fun consumeToast() = _state.update { it.copy(toast = null) }
@@ -252,6 +287,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- todos & statuses ----------
     private fun mutate(block: () -> Unit) {
+        localVersion += 1
         viewModelScope.launch {
             withContext(Dispatchers.IO) { block() }
             reloadFromDb()
@@ -309,6 +345,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val note = withContext(Dispatchers.IO) {
                     db.addNote(NoteInput("", "", categoryId, emptyList(), false, false))
                 }
+                localVersion += 1
                 _state.update {
                     it.copy(
                         notes = listOf(note) + it.notes,
@@ -328,15 +365,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun updateNote(id: Long, transform: (Note) -> Note) {
         val current = _state.value.notes.firstOrNull { it.id == id } ?: return
         val updated = transform(current).copy(updatedAt = Db.nowIso())
+        localVersion += 1
         _state.update { state ->
             state.copy(notes = state.notes.map { if (it.id == id) updated else it })
         }
         noteSaveJobs[id]?.cancel()
-        noteSaveJobs[id] = viewModelScope.launch {
+        val job = viewModelScope.launch {
             delay(300)
             withContext(Dispatchers.IO) { db.saveNote(updated, updated.updatedAt) }
+            val currentJob = coroutineContext[Job]
+            if (noteSaveJobs[id] === currentJob) noteSaveJobs.remove(id)
             schedulePush()
         }
+        noteSaveJobs[id] = job
     }
 
     fun updateNoteTitle(id: Long, title: String) = updateNote(id) { it.copy(title = title) }
@@ -366,6 +407,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { db.deleteNote(id) }
+                localVersion += 1
                 _state.update { state ->
                     val remaining = state.notes.filter { it.id != id }
                     state.copy(
@@ -394,6 +436,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val category = withContext(Dispatchers.IO) {
                 db.addNoteCategory(trimmed, parentId, sortOrder)
             }
+            localVersion += 1
             _state.update { it.copy(noteCategories = it.noteCategories + category) }
             schedulePush()
             true
@@ -418,6 +461,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return try {
             val updated = category.copy(name = trimmed, parentId = parentId, updatedAt = Db.nowIso())
             withContext(Dispatchers.IO) { db.saveNoteCategory(updated) }
+            localVersion += 1
             _state.update { state ->
                 state.copy(noteCategories = state.noteCategories.map { if (it.id == id) updated else it })
             }
@@ -434,6 +478,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ids = categoryDescendantIds(categories, id)
         try {
             withContext(Dispatchers.IO) { db.deleteNoteCategories(ids) }
+            localVersion += 1
             reloadNotesFromDb()
             schedulePush()
         } catch (error: Exception) {
@@ -560,13 +605,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         syncJob = viewModelScope.launch {
             _state.update { it.copy(syncState = SyncState.SYNCING, syncMessage = "") }
+            val startVersion = localVersion
             try {
+                flushPendingNoteSaves()
                 val local = withContext(Dispatchers.IO) { db.exportSnapshot() }
                 val result = SyncEngine.sync(api, session.server, session.token, local)
-                if (result.pushed || result.replace || result.localChanged) {
+                val changedDuringSync = localVersion != startVersion
+                if (!changedDuringSync && (result.pushed || result.replace || result.localChanged)) {
                     withContext(Dispatchers.IO) { db.applySnapshot(result.snapshot, result.replace) }
                     reloadFromDb()
                 }
+                if (!changedDuringSync && noteSaveJobs.isNotEmpty()) pendingSync = true
                 val next = session.copy(revision = result.revision)
                 val label = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
                 prefs.saveSession(next)
@@ -577,12 +626,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         syncState = SyncState.IDLE,
                         lastSync = label,
                         syncMessage = when {
+                            changedDuringSync -> "正在同步最新改动…"
                             result.pushed -> "已同步到服务器"
                             result.localChanged || result.replace -> "已获取服务器更新"
                             else -> "已是最新"
                         },
                     )
                 }
+                if (changedDuringSync) pendingSync = true
             } catch (error: AuthExpiredException) {
                 prefs.clearSession()
                 _state.update {
@@ -619,9 +670,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun importBackup(text: String) {
         val data = Backup.parse(text)
+        noteSaveJobs.values.forEach { it.cancel() }
+        noteSaveJobs.clear()
         withContext(Dispatchers.IO) {
             db.replaceAllData(data.statuses, data.todos, data.noteCategories, data.notes)
         }
+        localVersion += 1
         reloadFromDb()
         schedulePush()
         toast("已导入 ${data.todos.size} 条待办、${data.notes.size} 篇记事")

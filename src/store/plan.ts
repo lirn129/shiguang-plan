@@ -174,11 +174,24 @@ export async function refresh(): Promise<void> {
   state.statuses = statuses
   state.todos = todos
   state.noteCategories = noteCategories
-  state.notes = notes
+  // 尚未落盘的本地记事编辑优先于刚读取的数据，避免同步刷新覆盖正在输入的内容
+  const pendingNotes = new Map<number, Note>()
+  for (const id of noteSaveTimers.keys()) {
+    const note = state.notes.find((item) => item.id === id)
+    if (note) pendingNotes.set(id, note)
+  }
+  state.notes = notes.map((note) => pendingNotes.get(note.id) ?? note)
+  for (const [id, note] of pendingNotes) {
+    if (!state.notes.some((item) => item.id === id)) state.notes.push(note)
+  }
 }
 
 function noteNow(): string {
   return new Date().toISOString()
+}
+
+function bumpLocalVersion(): void {
+  localVersion += 1
 }
 
 const noteSaveTimers = new Map<number, number>()
@@ -202,7 +215,7 @@ async function flushNote(id: number): Promise<void> {
     await db.saveNote(note)
     scheduleSync()
   } catch (error) {
-    notify(`保存记事先败：${errorText(error)}`)
+    notify(`保存记事失败：${errorText(error)}`)
   }
 }
 
@@ -291,6 +304,7 @@ export async function newNote(categoryId?: number | null): Promise<Note | null> 
       favorite: false,
     })
     state.notes.push(note)
+    bumpLocalVersion()
     if (
       state.notesCategoryFilter === 'favorite' ||
       (typeof state.notesCategoryFilter === 'number' && state.notesCategoryFilter !== targetCategory) ||
@@ -305,7 +319,7 @@ export async function newNote(categoryId?: number | null): Promise<Note | null> 
     scheduleSync()
     return note
   } catch (error) {
-    notify(`新建记事先败：${errorText(error)}`)
+    notify(`新建记事失败：${errorText(error)}`)
     return null
   }
 }
@@ -315,6 +329,7 @@ export function updateNote(id: number, patch: Partial<NoteInput>): void {
   if (!note) return
   Object.assign(note, patch)
   note.updatedAt = noteNow()
+  bumpLocalVersion()
   scheduleNotePersist(id)
 }
 
@@ -328,10 +343,11 @@ export async function removeNote(id: number): Promise<void> {
     await db.deleteNote(id)
     state.notes = state.notes.filter((note) => note.id !== id)
     if (state.activeNoteId === id) state.activeNoteId = null
+    bumpLocalVersion()
     scheduleSync()
     notify('记事已删除')
   } catch (error) {
-    notify(`删除记事先败：${errorText(error)}`)
+    notify(`删除记事失败：${errorText(error)}`)
   }
 }
 
@@ -346,6 +362,7 @@ export async function addNoteCategory(name: string, parentId: number | null): Pr
   try {
     const category = await db.addNoteCategory({ name: trimmed, parentId, sortOrder })
     state.noteCategories.push(category)
+    bumpLocalVersion()
     scheduleSync()
     notify('分类已创建')
     return true
@@ -374,6 +391,7 @@ export async function updateNoteCategory(
   try {
     const updated: NoteCategory = { ...category, name: trimmed, parentId }
     await db.saveNoteCategory(updated, noteNow())
+    bumpLocalVersion()
     await refresh()
     scheduleSync()
     notify('分类已更新')
@@ -416,6 +434,7 @@ async function applyRemoveNoteCategory(ids: number[], movedNotes: number): Promi
     if (typeof state.notesCategoryFilter === 'number' && ids.includes(state.notesCategoryFilter)) {
       state.notesCategoryFilter = 'uncategorized'
     }
+    bumpLocalVersion()
     await refresh()
     scheduleSync()
     notify(movedNotes > 0 ? `分类已删除，${movedNotes} 篇记事已移至未分类` : '分类已删除')
@@ -460,6 +479,7 @@ export async function addTodo(
   try {
     const todo = await db.addTodo({ date, title: trimmed, statusId, sortOrder })
     state.todos.push(todo)
+    bumpLocalVersion()
     scheduleSync()
     return todo
   } catch (error) {
@@ -473,6 +493,7 @@ export async function setTodoDone(id: number, done: boolean): Promise<void> {
   if (!todo) return
   const previous = todo.done
   todo.done = done
+  bumpLocalVersion()
   try {
     await db.setTodoDone(id, done)
     scheduleSync()
@@ -487,6 +508,7 @@ export async function setTodoStatus(id: number, statusId: number | null): Promis
   if (!todo) return
   const previous = todo.statusId
   todo.statusId = statusId
+  bumpLocalVersion()
   try {
     await db.setTodoStatus(id, statusId)
     scheduleSync()
@@ -500,6 +522,7 @@ export async function removeTodo(id: number): Promise<void> {
   try {
     await db.deleteTodo(id)
     state.todos = state.todos.filter((todo) => todo.id !== id)
+    bumpLocalVersion()
     scheduleSync()
     notify('待办已删除')
   } catch (error) {
@@ -617,6 +640,8 @@ let syncTimer: number | undefined
 let syncPoll: number | undefined
 let syncing = false
 let syncAgain = false
+// 本地数据版本号：每次本地修改递增，用于避免同步结果覆盖同步期间的新编辑
+let localVersion = 0
 
 // 本地改动后尽快推送；同时轮询服务器，让另一台设备的改动自动出现
 const PUSH_DEBOUNCE = 500
@@ -670,24 +695,35 @@ export async function syncNow(): Promise<void> {
   syncing = true
   state.syncStatus = 'syncing'
   state.syncMessage = ''
+  const startVersion = localVersion
   try {
     await flushAllNotes()
     const local = await exportSnapshot()
     const result = await syncWithServer(state.session.server, state.session.token, local)
-    if (result.pushed || result.replace || result.localChanged) {
+    // 同步期间如果又修改了本地数据，不覆盖本地状态，稍后重新同步合并
+    const changedDuringSync = localVersion !== startVersion
+    if (!changedDuringSync && (result.pushed || result.replace || result.localChanged)) {
       await applySnapshot(result.snapshot, result.replace)
       await refresh()
+    }
+    if (!changedDuringSync && noteSaveTimers.size > 0) {
+      syncAgain = true
     }
     const next: RemoteSession = { ...state.session, revision: result.revision }
     state.session = next
     saveSession(next)
     state.syncStatus = 'idle'
     state.lastSyncAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    state.syncMessage = result.pushed
-      ? '已同步到服务器'
-      : result.localChanged || result.replace
-        ? '已获取服务器更新'
-        : '已是最新'
+    if (changedDuringSync) {
+      syncAgain = true
+      state.syncMessage = '正在同步最新改动…'
+    } else {
+      state.syncMessage = result.pushed
+        ? '已同步到服务器'
+        : result.localChanged || result.replace
+          ? '已获取服务器更新'
+          : '已是最新'
+    }
   } catch (error) {
     if (error instanceof AuthExpiredError) {
       clearSession()
@@ -944,8 +980,11 @@ export async function importDataFromText(text: string): Promise<void> {
 
 async function applyImport(backup: BackupData): Promise<void> {
   try {
+    for (const timer of noteSaveTimers.values()) window.clearTimeout(timer)
+    noteSaveTimers.clear()
     await db.replaceAllData(backup.statuses, backup.todos, backup.noteCategories, backup.notes)
     closeDayPanel()
+    bumpLocalVersion()
     await refresh()
     scheduleSync()
     state.dataTransferOpen = false
@@ -1003,6 +1042,7 @@ export async function addStatus(name: string, color: string): Promise<void> {
   }
   const sortOrder = state.statuses.reduce((max, status) => Math.max(max, status.sortOrder), -1) + 1
   await db.saveStatus({ id: null, name: trimmed, color, sortOrder })
+  bumpLocalVersion()
   await refresh()
   scheduleSync()
   notify('状态已添加')
@@ -1020,12 +1060,14 @@ export async function updateStatus(status: Status): Promise<void> {
     color: status.color,
     sortOrder: status.sortOrder,
   })
+  bumpLocalVersion()
   await refresh()
   scheduleSync()
 }
 
 export async function removeStatus(id: number): Promise<void> {
   await db.deleteStatus(id)
+  bumpLocalVersion()
   await refresh()
   scheduleSync()
   notify('状态已删除')
