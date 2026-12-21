@@ -3,7 +3,7 @@
 原生 Android 客户端，使用 Kotlin + Jetpack Compose（Material 3）实现，界面与桌面版保持一致的设计语言，数据与桌面版互通。
 
 - 包名：`cc.limy.plan`
-- 版本：`0.5.1`
+- 版本：`0.5.2`
 - 最低系统：Android 8.0（API 26）
 - 目标系统：Android 15（API 35）
 

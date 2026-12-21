@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Columns2,
   Columns3,
+  Eye,
   FileText,
   Folder,
   FolderOpen,
@@ -21,6 +22,7 @@ import {
   X,
 } from '@lucide/vue'
 import type { Note, NoteCategory } from '../types'
+import { renderMarkdown } from '../lib/markdown'
 import {
   addNoteCategory,
   categoryById,
@@ -64,6 +66,10 @@ const tagInput = ref('')
 const collapsedIds = ref<Set<number>>(new Set())
 const categoryDialog = ref<CategoryDialogState | null>(null)
 const categoryNameInput = ref<HTMLInputElement | null>(null)
+const previewMode = ref(window.localStorage.getItem('shiguang.notes.preview') !== '0')
+watch(previewMode, (value) => {
+  window.localStorage.setItem('shiguang.notes.preview', value ? '1' : '0')
+})
 
 const activeCategoryIds = computed(() => new Set(state.noteCategories.map((category) => category.id)))
 
@@ -185,6 +191,16 @@ const activeNote = computed<Note | null>(
 const activeCategoryName = computed(() =>
   activeNote.value ? categoryById(activeNote.value.categoryId)?.name ?? '未分类' : '',
 )
+const renderedContent = computed(() => renderMarkdown(activeNote.value?.content ?? ''))
+
+watch(activeNote, (note) => {
+  if (note && !note.title.trim() && !note.content.trim()) previewMode.value = false
+})
+
+function startNewNote(): void {
+  previewMode.value = false
+  void newNote()
+}
 
 function ensureSelection(): void {
   const list = filteredNotes.value
@@ -247,6 +263,22 @@ function togglePin(): void {
 function toggleFavorite(): void {
   if (!activeNote.value) return
   updateNote(activeNote.value.id, { favorite: !activeNote.value.favorite })
+}
+
+function onPreviewClick(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null
+  const anchor = target?.closest('a[href]') as HTMLAnchorElement | null
+  if (!anchor) return
+  event.preventDefault()
+  const href = anchor.getAttribute('href') ?? ''
+  if (!/^(https?:|mailto:)/i.test(href)) return
+  if ('__TAURI_INTERNALS__' in window) {
+    import('@tauri-apps/plugin-opener')
+      .then(({ openUrl }) => openUrl(href))
+      .catch(() => undefined)
+  } else {
+    window.open(href, '_blank', 'noopener,noreferrer')
+  }
 }
 
 function onCategoryChange(event: Event): void {
@@ -476,7 +508,7 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
               >
                 <Columns2 :size="15" :stroke-width="1.9" />
               </button>
-              <button class="new-note-btn" @click="newNote()">
+              <button class="new-note-btn" @click="startNewNote">
                 <Plus :size="14" :stroke-width="2.4" />
                 新建
               </button>
@@ -531,7 +563,7 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
           <div v-if="!filteredNotes.length" class="list-empty">
             <div class="list-empty-icon"><NotebookPen :size="20" :stroke-width="1.6" /></div>
             <p>{{ query || tagFilter ? '没有匹配的记事' : '这里还没有记事' }}</p>
-            <button v-if="!query && !tagFilter" class="ghost-mini-btn" @click="newNote()">
+            <button v-if="!query && !tagFilter" class="ghost-mini-btn" @click="startNewNote">
               <Plus :size="13" :stroke-width="2.3" />
               新建记事
             </button>
@@ -545,7 +577,7 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
         <div class="editor-empty-icon"><NotebookPen :size="26" :stroke-width="1.5" /></div>
         <h3>选择或新建一篇记事</h3>
         <p>记事不再绑定日期，可以按分类整理，也可以加上标签、置顶或收藏。</p>
-        <button class="primary-mini-btn" @click="newNote()">
+        <button class="primary-mini-btn" @click="startNewNote">
           <Plus :size="15" :stroke-width="2.4" />
           新建记事
         </button>
@@ -599,7 +631,33 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
               </option>
             </select>
           </label>
-          <span class="editor-time">更新于 {{ formatTime(activeNote.updatedAt) }}</span>
+          <div class="editor-meta-right">
+            <div class="editor-mode" role="tablist" aria-label="记事内容显示模式">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="!previewMode"
+                :class="{ active: !previewMode }"
+                title="编辑 Markdown 原文"
+                @click="previewMode = false"
+              >
+                <Pencil :size="12" :stroke-width="2" />
+                编辑
+              </button>
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="previewMode"
+                :class="{ active: previewMode }"
+                title="预览 Markdown 渲染结果"
+                @click="previewMode = true"
+              >
+                <Eye :size="12" :stroke-width="2" />
+                预览
+              </button>
+            </div>
+            <span class="editor-time">更新于 {{ formatTime(activeNote.updatedAt) }}</span>
+          </div>
         </div>
 
         <div class="editor-tags">
@@ -621,10 +679,23 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
           />
         </div>
 
+        <div
+          v-if="previewMode"
+          class="editor-preview markdown-body"
+          title="双击切换到编辑"
+          @click="onPreviewClick"
+          @dblclick="previewMode = false"
+        >
+          <div v-if="!activeNote.content.trim()" class="preview-empty">
+            还没有内容，切换到「编辑」开始写点什么…
+          </div>
+          <div v-else v-html="renderedContent"></div>
+        </div>
         <textarea
+          v-else
           class="editor-content"
           :value="activeNote.content"
-          placeholder="开始写点什么…"
+          placeholder="开始写点什么…（支持 Markdown 格式）"
           @input="onContentInput"
         ></textarea>
 
@@ -633,7 +704,7 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
           <span class="foot-dot"></span>
           <span>{{ activeCategoryName }}</span>
           <span class="foot-spacer"></span>
-          <span>自动保存</span>
+          <span>{{ previewMode ? 'Markdown 预览' : 'Markdown · 自动保存' }}</span>
         </footer>
       </template>
     </article>
@@ -1376,9 +1447,232 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
   outline: 0;
 }
 
+.editor-meta-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
 .editor-time {
   flex: none;
   white-space: nowrap;
+}
+
+.editor-mode {
+  display: flex;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.editor-mode button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-3);
+  transition: color 0.16s var(--ease-soft), background-color 0.16s var(--ease-soft),
+    box-shadow 0.16s var(--ease-soft);
+}
+
+.editor-mode button:hover {
+  color: var(--text);
+}
+
+.editor-mode button.active {
+  color: var(--text);
+  background: var(--surface-solid);
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.1);
+}
+
+.editor-preview {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 24px 24px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.8;
+  word-break: break-word;
+}
+
+.preview-empty {
+  padding-top: 4px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.markdown-body :deep(h1),
+.markdown-body :deep(h2),
+.markdown-body :deep(h3),
+.markdown-body :deep(h4),
+.markdown-body :deep(h5),
+.markdown-body :deep(h6) {
+  margin: 18px 0 8px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.markdown-body :deep(> div > :first-child) {
+  margin-top: 0;
+}
+
+.markdown-body :deep(h1) {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  font-size: 24px;
+}
+
+.markdown-body :deep(h2) {
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
+  font-size: 20px;
+}
+
+.markdown-body :deep(h3) {
+  font-size: 17px;
+}
+
+.markdown-body :deep(h4) {
+  font-size: 15px;
+}
+
+.markdown-body :deep(p) {
+  margin: 0 0 10px;
+}
+
+.markdown-body :deep(ul),
+.markdown-body :deep(ol) {
+  margin: 0 0 10px;
+  padding-left: 1.45em;
+}
+
+.markdown-body :deep(li) {
+  margin: 3px 0;
+}
+
+.markdown-body :deep(li > p) {
+  margin: 0;
+}
+
+.markdown-body :deep(li > ul),
+.markdown-body :deep(li > ol) {
+  margin: 3px 0 0;
+}
+
+.markdown-body :deep(a) {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.markdown-body :deep(a:hover) {
+  opacity: 0.8;
+}
+
+.markdown-body :deep(strong) {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.markdown-body :deep(em) {
+  font-style: italic;
+}
+
+.markdown-body :deep(del) {
+  color: var(--text-3);
+}
+
+.markdown-body :deep(blockquote) {
+  margin: 10px 0 12px;
+  padding: 6px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--accent-soft);
+  color: var(--text-2);
+}
+
+.markdown-body :deep(blockquote > :last-child) {
+  margin-bottom: 0;
+}
+
+.markdown-body :deep(code) {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 0.9em;
+}
+
+.markdown-body :deep(pre) {
+  margin: 10px 0 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  overflow-x: auto;
+  line-height: 1.6;
+}
+
+.markdown-body :deep(pre code) {
+  padding: 0;
+  background: transparent;
+  font-size: 12.5px;
+  white-space: pre;
+}
+
+.markdown-body :deep(table) {
+  width: 100%;
+  margin: 10px 0 14px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.markdown-body :deep(th),
+.markdown-body :deep(td) {
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong, var(--border));
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown-body :deep(th) {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.markdown-body :deep(tr:nth-child(even) td) {
+  background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+}
+
+.markdown-body :deep(hr) {
+  margin: 16px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.markdown-body :deep(img) {
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+
+.markdown-body :deep(input[type='checkbox']) {
+  margin: 0 5px 0 0;
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+
+.markdown-body :deep(li:has(> input[type='checkbox'])) {
+  list-style: none;
+  margin-left: -1.2em;
 }
 
 .editor-tags {

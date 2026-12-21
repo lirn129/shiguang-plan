@@ -2,7 +2,7 @@
   "name": "shiguang-plan",
   "private": true,
   "license": "MIT",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,6 +19,8 @@
     "@tauri-apps/plugin-http": "^2.10.0",
     "@tauri-apps/plugin-opener": "^2",
     "@tauri-apps/plugin-sql": "^2",
+    "dompurify": "^3.5.2",
+    "marked": "^18.4.2",
     "vue": "^3.5.13"
   },
   "devDependencies": {
