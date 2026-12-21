@@ -99,11 +99,21 @@ data class SyncNote(
     val deleted: Boolean,
 )
 
+data class SyncAttachment(
+    val uid: String,
+    val mime: String,
+    val size: Long,
+    val createdAt: String,
+    val updatedAt: String,
+    val deleted: Boolean,
+)
+
 data class Snapshot(
     val statuses: List<SyncStatus> = emptyList(),
     val todos: List<SyncTodo> = emptyList(),
     val noteCategories: List<SyncNoteCategory> = emptyList(),
     val notes: List<SyncNote> = emptyList(),
+    val attachments: List<SyncAttachment> = emptyList(),
     val hasLegacyData: Boolean = false,
 )
 

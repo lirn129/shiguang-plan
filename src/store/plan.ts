@@ -10,6 +10,7 @@ import {
   saveMode,
   saveServer,
   saveSession,
+  syncAttachmentFiles,
   syncWithServer,
   loginUser,
   registerUser,
@@ -746,6 +747,7 @@ export async function syncNow(): Promise<void> {
       await applySnapshot(result.snapshot, result.replace)
       await refresh()
     }
+    await syncAttachmentFiles(state.session.server, state.session.token, result.snapshot.attachments)
     if (!changedDuringSync && noteSaveTimers.size > 0) {
       syncAgain = true
     }

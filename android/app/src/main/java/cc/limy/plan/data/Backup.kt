@@ -84,7 +84,7 @@ object Backup {
             throw IllegalArgumentException("不是「时光计划」的备份文件，或版本不兼容")
         }
         val version = root.optInt("version", 0)
-        if (version != 1 && version != 2) {
+        if (version != 1 && version != 2 && version != 3) {
             throw IllegalArgumentException("不是「时光计划」的备份文件，或版本不兼容")
         }
         val statusArray = root.optJSONArray("statuses") ?: throw IllegalArgumentException("备份缺少状态数据")
@@ -123,7 +123,7 @@ object Backup {
         }
 
         val fallbackStamp = root.optString("exportedAt").ifBlank { Instant.now().toString() }
-        if (version == 2) {
+        if (version == 2 || version == 3) {
             val categoryArray = root.optJSONArray("noteCategories")
                 ?: throw IllegalArgumentException("备份缺少记事分类数据")
             val noteArray = root.optJSONArray("notes")

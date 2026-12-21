@@ -10,7 +10,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 2) {
+class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -39,6 +39,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 2) {
         )
         db.execSQL("CREATE INDEX idx_todos_date ON todos(date)")
         createNoteTables(db)
+        createAttachmentsTable(db)
         DEFAULT_STATUSES.forEachIndexed { index, (name, color) ->
             db.insert("statuses", null, ContentValues().apply {
                 put("uid", newUid())
@@ -52,6 +53,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 2) {
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 3) {
+            createAttachmentsTable(db)
+        }
         if (oldVersion < 2) {
             createNoteTables(db)
             val now = nowIso()
@@ -66,6 +70,19 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 2) {
                 arrayOf(now, now),
             )
         }
+    }
+
+    private fun createAttachmentsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS attachments(
+                uid TEXT PRIMARY KEY,
+                mime TEXT NOT NULL DEFAULT '',
+                size INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL DEFAULT '',
+                deleted INTEGER NOT NULL DEFAULT 0
+            )"""
+        )
     }
 
     private fun createNoteTables(db: SQLiteDatabase) {
@@ -353,6 +370,37 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 2) {
         db.execSQL("UPDATE statuses SET deleted = 1, updated_at = ? WHERE id = ?", arrayOf(now, id))
     }
 
+    fun loadAttachments(): List<SyncAttachment> {
+        val list = mutableListOf<SyncAttachment>()
+        readableDatabase.rawQuery(
+            "SELECT uid, mime, size, created_at, updated_at, deleted FROM attachments WHERE deleted = 0 ORDER BY updated_at DESC, uid",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                list += SyncAttachment(
+                    uid = c.getString(0), mime = c.getString(1), size = c.getLong(2),
+                    createdAt = c.getString(3), updatedAt = c.getString(4), deleted = c.getInt(5) != 0,
+                )
+            }
+        }
+        return list
+    }
+
+    fun saveAttachment(attachment: SyncAttachment) {
+        writableDatabase.execSQL(
+            """INSERT INTO attachments (uid, mime, size, created_at, updated_at, deleted)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(uid) DO UPDATE SET mime = excluded.mime, size = excluded.size,
+                 created_at = excluded.created_at, updated_at = excluded.updated_at,
+                 deleted = excluded.deleted""",
+            arrayOf(
+                attachment.uid, attachment.mime, attachment.size,
+                attachment.createdAt, attachment.updatedAt,
+                if (attachment.deleted) 1 else 0,
+            ),
+        )
+    }
+
     fun exportSnapshot(): Snapshot {
         val db = readableDatabase
         val statuses = mutableListOf<SyncStatus>()
@@ -420,7 +468,16 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 2) {
                 )
             }
         }
-        return Snapshot(statuses, todos, categoriesWithParents, notes)
+        val attachments = mutableListOf<SyncAttachment>()
+        db.rawQuery("SELECT uid, mime, size, created_at, updated_at, deleted FROM attachments", null).use { c ->
+            while (c.moveToNext()) {
+                attachments += SyncAttachment(
+                    uid = c.getString(0), mime = c.getString(1), size = c.getLong(2),
+                    createdAt = c.getString(3), updatedAt = c.getString(4), deleted = c.getInt(5) != 0,
+                )
+            }
+        }
+        return Snapshot(statuses, todos, categoriesWithParents, notes, attachments)
     }
 
     fun applySnapshot(snapshot: Snapshot, replace: Boolean) {
@@ -432,6 +489,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 2) {
                 db.delete("note_categories", null, null)
                 db.delete("todos", null, null)
                 db.delete("statuses", null, null)
+                db.delete("attachments", null, null)
             }
             val statusUidToId = mutableMapOf<String, Long>()
             for (status in snapshot.statuses) {
@@ -528,6 +586,20 @@ class Db(context: Context) : SQLiteOpenHelper(context, "plan.db", null, 2) {
                     values.put("uid", note.uid)
                     db.insertOrThrow("notes", null, values)
                 }
+            }
+            for (attachment in snapshot.attachments) {
+                db.execSQL(
+                    """INSERT INTO attachments (uid, mime, size, created_at, updated_at, deleted)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(uid) DO UPDATE SET mime = excluded.mime, size = excluded.size,
+                         created_at = excluded.created_at, updated_at = excluded.updated_at,
+                         deleted = excluded.deleted""",
+                    arrayOf(
+                        attachment.uid, attachment.mime, attachment.size,
+                        attachment.createdAt, attachment.updatedAt,
+                        if (attachment.deleted) 1 else 0,
+                    ),
+                )
             }
             db.setTransactionSuccessful()
         } finally {

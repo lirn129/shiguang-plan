@@ -240,6 +240,20 @@ export async function deleteAttachmentFile(id: string): Promise<void> {
   urlCache.delete(id)
 }
 
+export async function attachmentExistsLocal(id: string): Promise<boolean> {
+  if (!id) return false
+  await initAttachmentStorage()
+  if (isTauri()) {
+    const { invoke } = await import('@tauri-apps/api/core')
+    try {
+      return await invoke<boolean>('attachment_exists', { id })
+    } catch {
+      return false
+    }
+  }
+  return browserFiles.has(id)
+}
+
 export function attachmentMimeForId(id: string): string {
   return mimeForExt(id.split('.').pop() ?? '')
 }

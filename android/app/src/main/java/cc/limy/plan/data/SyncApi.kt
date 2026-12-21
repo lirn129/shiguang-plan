@@ -3,7 +3,9 @@ package cc.limy.plan.data
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -109,12 +111,21 @@ class SyncApi {
             })
         }
         val notes = JSONArray()
+        val htmlPattern = Regex("^\\s*<(p|div|h[1-6]|ul|ol|blockquote|pre|table|img)\\b", RegexOption.IGNORE_CASE)
         snapshot.notes.forEach {
             notes.put(JSONObject().apply {
                 put("uid", it.uid); put("categoryUid", it.categoryUid ?: JSONObject.NULL)
                 put("title", it.title); put("content", it.content)
+                put("contentFormat", if (htmlPattern.containsMatchIn(it.content)) "html" else "markdown")
                 put("tags", JSONArray(it.tags))
                 put("pinned", it.pinned); put("favorite", it.favorite)
+                put("createdAt", it.createdAt); put("updatedAt", it.updatedAt); put("deleted", it.deleted)
+            })
+        }
+        val attachments = JSONArray()
+        snapshot.attachments.forEach {
+            attachments.put(JSONObject().apply {
+                put("uid", it.uid); put("mime", it.mime); put("size", it.size)
                 put("createdAt", it.createdAt); put("updatedAt", it.updatedAt); put("deleted", it.deleted)
             })
         }
@@ -123,6 +134,7 @@ class SyncApi {
             .put("todos", todos)
             .put("noteCategories", noteCategories)
             .put("notes", notes)
+            .put("attachments", attachments)
     }
 
     private fun parseSnapshot(data: JSONObject): Snapshot {
@@ -211,6 +223,52 @@ class SyncApi {
                 }
             }
         }
-        return Snapshot(statuses, todos, noteCategories, notes, hasLegacyData)
+        val attachments = mutableListOf<SyncAttachment>()
+        data.optJSONArray("attachments")?.let { array ->
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val uid = item.optString("uid")
+                if (uid.isBlank()) continue
+                attachments += SyncAttachment(
+                    uid = uid,
+                    mime = item.optString("mime"),
+                    size = item.optLong("size"),
+                    createdAt = item.optString("createdAt").ifBlank { item.optString("updatedAt") },
+                    updatedAt = item.optString("updatedAt"),
+                    deleted = item.optBoolean("deleted"),
+                )
+            }
+        }
+        return Snapshot(statuses, todos, noteCategories, notes, attachments, hasLegacyData)
     }
+
+    suspend fun uploadAttachment(server: String, token: String, uid: String, data: ByteArray): Boolean =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url("${normalize(server)}/api/attachments/${java.net.URLEncoder.encode(uid, "UTF-8").replace("+", "%20")}")
+                .header("Authorization", "Bearer $token")
+                .put(data.toRequestBody("application/octet-stream".toMediaTypeOrNull()))
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (response.code == 401) throw AuthExpiredException()
+                response.isSuccessful
+            }
+        }
+
+    suspend fun downloadAttachment(server: String, token: String, uid: String): ByteArray? =
+        withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url("${normalize(server)}/api/attachments/${java.net.URLEncoder.encode(uid, "UTF-8").replace("+", "%20")}")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                when {
+                    response.code == 401 -> throw AuthExpiredException()
+                    response.code == 404 -> null
+                    response.isSuccessful -> response.body?.bytes()
+                    else -> null
+                }
+            }
+        }
 }

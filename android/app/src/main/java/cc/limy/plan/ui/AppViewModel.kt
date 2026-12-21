@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cc.limy.plan.data.ApiException
+import cc.limy.plan.data.AttachmentStore
 import cc.limy.plan.data.AuthExpiredException
 import cc.limy.plan.data.Backup
 import cc.limy.plan.data.COLOR_THEMES
@@ -17,6 +18,7 @@ import cc.limy.plan.data.Session
 import cc.limy.plan.data.Status
 import cc.limy.plan.data.StorageMode
 import cc.limy.plan.data.SyncApi
+import cc.limy.plan.data.SyncAttachment
 import cc.limy.plan.data.SyncEngine
 import cc.limy.plan.data.ThemeMode
 import cc.limy.plan.data.Todo
@@ -83,6 +85,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     private val db = Db(app)
     private val api = SyncApi()
+    private val attachmentStore = AttachmentStore(app)
+    private val uploadedAttachments = mutableSetOf<String>()
 
     private val _state = MutableStateFlow(
         UiState(
@@ -595,6 +599,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun syncAttachmentFiles(server: String, token: String, attachments: List<SyncAttachment>) {
+        for (attachment in attachments) {
+            if (attachment.deleted || attachment.uid.isBlank()) continue
+            try {
+                if (attachmentStore.exists(attachment.uid)) {
+                    if (!uploadedAttachments.contains(attachment.uid)) {
+                        val bytes = attachmentStore.read(attachment.uid) ?: continue
+                        val ok = api.uploadAttachment(server, token, attachment.uid, bytes)
+                        if (ok) uploadedAttachments.add(attachment.uid)
+                    }
+                } else {
+                    val bytes = api.downloadAttachment(server, token, attachment.uid)
+                    if (bytes != null) {
+                        if (attachmentStore.save(attachment.uid, bytes)) {
+                            uploadedAttachments.add(attachment.uid)
+                        }
+                    }
+                }
+            } catch (error: AuthExpiredException) {
+                throw error
+            } catch (_: Exception) {
+                // 单个附件失败不影响文本同步，下次同步继续重试
+            }
+        }
+    }
+
     fun syncNow(silent: Boolean = false) {
         val current = _state.value
         val session = current.session ?: return
@@ -615,6 +645,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { db.applySnapshot(result.snapshot, result.replace) }
                     reloadFromDb()
                 }
+                syncAttachmentFiles(session.server, session.token, result.snapshot.attachments)
                 if (!changedDuringSync && noteSaveJobs.isNotEmpty()) pendingSync = true
                 val next = session.copy(revision = result.revision)
                 val label = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))

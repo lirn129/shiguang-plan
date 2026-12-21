@@ -1,5 +1,6 @@
 import type { SyncAttachment, SyncNote, SyncNoteCategory, SyncSnapshot } from './db'
 import { markdownToNoteHtml } from './noteHtml'
+import { attachmentExistsLocal, readAttachmentBytes, saveAttachmentBytes } from './attachments'
 
 export type StorageMode = 'local' | 'remote'
 
@@ -323,6 +324,82 @@ async function pushRemote(
     token,
   )
   return Number(result.revision) || 0
+}
+
+async function uploadAttachmentFile(
+  server: string,
+  token: string,
+  uid: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  const doFetch = await getFetch()
+  const response = await withTimeout(
+    doFetch(`${normalizeServer(server)}/api/attachments/${encodeURIComponent(uid)}`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/octet-stream',
+      },
+      body: bytes as unknown as BodyInit,
+    }),
+    30000,
+  )
+  if (response.status === 401) throw new AuthExpiredError()
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(text || `附件上传失败（${response.status}）`)
+  }
+}
+
+async function downloadAttachmentFile(
+  server: string,
+  token: string,
+  uid: string,
+): Promise<Uint8Array | null> {
+  const doFetch = await getFetch()
+  const response = await withTimeout(
+    doFetch(`${normalizeServer(server)}/api/attachments/${encodeURIComponent(uid)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+    30000,
+  )
+  if (response.status === 401) throw new AuthExpiredError()
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`附件下载失败（${response.status}）`)
+  return new Uint8Array(await response.arrayBuffer())
+}
+
+const uploadedAttachments = new Set<string>()
+
+/** 根据合并后的附件元数据，上传本地新附件并下载其他设备上传的附件 */
+export async function syncAttachmentFiles(
+  server: string,
+  token: string,
+  attachments: SyncAttachment[],
+): Promise<void> {
+  for (const attachment of attachments) {
+    if (attachment.deleted || !attachment.uid) continue
+    try {
+      const localExists = await attachmentExistsLocal(attachment.uid)
+      if (localExists) {
+        if (!uploadedAttachments.has(attachment.uid)) {
+          const bytes = await readAttachmentBytes(attachment.uid)
+          await uploadAttachmentFile(server, token, attachment.uid, bytes)
+          uploadedAttachments.add(attachment.uid)
+        }
+      } else {
+        const bytes = await downloadAttachmentFile(server, token, attachment.uid)
+        if (bytes) {
+          await saveAttachmentBytes(attachment.uid, bytes)
+          uploadedAttachments.add(attachment.uid)
+        }
+      }
+    } catch (error) {
+      if (error instanceof AuthExpiredError) throw error
+      // 单个附件失败不影响文本数据同步，下一轮同步会继续重试
+    }
+  }
 }
 
 function pickNewer<T extends { updatedAt: string }>(local: T, remote: T): T {
