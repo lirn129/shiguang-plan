@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { Search, X } from '@lucide/vue'
 import { dayOf, monthOf, weekdayCn, yearOf } from '../lib/date'
 import type { Todo } from '../types'
+import { htmlToPlainText } from '../lib/noteHtml'
 import {
   categoryById,
   closeSearch,
@@ -73,10 +74,11 @@ const results = computed<SearchItem[]>(() => {
   const noteItems: SearchItem[] = []
   for (const note of state.notes) {
     const title = note.title.trim() || '无标题记事'
-    const haystack = `${note.title} ${note.content} ${note.tags.join(' ')}`.toLowerCase()
+    const plain = htmlToPlainText(note.content).replace(/\s+/g, ' ').trim()
+    const haystack = `${note.title} ${plain} ${note.tags.join(' ')}`.toLowerCase()
     if (!haystack.includes(keyword)) continue
     const categoryName = categoryById(note.categoryId)?.name ?? '未分类'
-    const content = note.content.trim()
+    const content = plain
     noteItems.push({
       key: `note-${note.id}`,
       type: 'note',

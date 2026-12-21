@@ -1,6 +1,6 @@
 [package]
 name = "shiguang-plan"
-version = "0.5.2"
+version = "0.6.0"
 description = "时光计划 - 轻盈的个人记事与待办应用"
 authors = ["limy"]
 edition = "2024"
@@ -19,7 +19,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-http = "2"

@@ -1,4 +1,5 @@
-import type { SyncNote, SyncNoteCategory, SyncSnapshot } from './db'
+import type { SyncAttachment, SyncNote, SyncNoteCategory, SyncSnapshot } from './db'
+import { markdownToNoteHtml } from './noteHtml'
 
 export type StorageMode = 'local' | 'remote'
 
@@ -229,11 +230,18 @@ function normalizeRemoteSnapshot(rawData: unknown): { snapshot: SyncSnapshot; le
     const obj = item as Record<string, unknown>
     const uid = asString(obj.uid)
     if (uid) {
+      const isHtml = asString(obj.contentFormat) === 'html'
+      let content = asString(obj.content)
+      if (!isHtml) {
+        legacy = true
+        if (content.trim()) content = markdownToNoteHtml(content)
+      }
       putNote({
         uid,
         categoryUid: obj.categoryUid === null || obj.categoryUid === undefined ? null : asString(obj.categoryUid) || null,
         title: asString(obj.title),
-        content: asString(obj.content),
+        content,
+        contentFormat: 'html',
         tags: Array.isArray(obj.tags) ? obj.tags.filter((tag): tag is string => typeof tag === 'string') : [],
         pinned: Boolean(obj.pinned),
         favorite: Boolean(obj.favorite),
@@ -245,11 +253,13 @@ function normalizeRemoteSnapshot(rawData: unknown): { snapshot: SyncSnapshot; le
       // 旧版按日期记事：转换为独立记事，使用稳定 uid 与本地迁移结果对齐
       legacy = true
       const stamp = asString(obj.updatedAt)
+      const rawContent = asString(obj.content)
       putNote({
         uid: `legacy-${obj.date}`,
         categoryUid: null,
         title: obj.date,
-        content: asString(obj.content),
+        content: rawContent.trim() ? markdownToNoteHtml(rawContent) : '',
+        contentFormat: 'html',
         tags: [],
         pinned: false,
         favorite: false,
@@ -260,6 +270,19 @@ function normalizeRemoteSnapshot(rawData: unknown): { snapshot: SyncSnapshot; le
     }
   }
 
+  const rawAttachments = Array.isArray(raw.attachments) ? raw.attachments : []
+  const attachments: SyncAttachment[] = rawAttachments
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+    .map((item) => ({
+      uid: asString(item.uid),
+      mime: asString(item.mime),
+      size: asNumber(item.size),
+      createdAt: asString(item.createdAt) || asString(item.updatedAt),
+      updatedAt: asString(item.updatedAt),
+      deleted: Boolean(item.deleted),
+    }))
+    .filter((item) => item.uid)
+
   return {
     snapshot: {
       statuses,
@@ -268,6 +291,7 @@ function normalizeRemoteSnapshot(rawData: unknown): { snapshot: SyncSnapshot; le
         (a, b) => a.sortOrder - b.sortOrder || a.uid.localeCompare(b.uid),
       ),
       notes: [...noteMap.values()].sort((a, b) => a.uid.localeCompare(b.uid)),
+      attachments: attachments.sort((a, b) => a.uid.localeCompare(b.uid)),
     },
     legacy,
   }
@@ -334,6 +358,13 @@ export function mergeSnapshots(local: SyncSnapshot, remote: SyncSnapshot): SyncS
     notes.set(item.uid, other ? pickNewer(item, other) : item)
   }
 
+  const attachments = new Map<string, SyncSnapshot['attachments'][number]>()
+  for (const item of remote.attachments) attachments.set(item.uid, item)
+  for (const item of local.attachments) {
+    const other = attachments.get(item.uid)
+    attachments.set(item.uid, other ? pickNewer(item, other) : item)
+  }
+
   return {
     statuses: [...statuses.values()].sort(
       (a, b) => a.sortOrder - b.sortOrder || a.uid.localeCompare(b.uid),
@@ -345,6 +376,7 @@ export function mergeSnapshots(local: SyncSnapshot, remote: SyncSnapshot): SyncS
       (a, b) => a.sortOrder - b.sortOrder || a.uid.localeCompare(b.uid),
     ),
     notes: [...notes.values()].sort((a, b) => a.uid.localeCompare(b.uid)),
+    attachments: [...attachments.values()].sort((a, b) => a.uid.localeCompare(b.uid)),
   }
 }
 
@@ -357,16 +389,19 @@ export function snapshotsEqual(a: SyncSnapshot, b: SyncSnapshot): boolean {
   if (a.todos.length !== b.todos.length) return false
   if (a.noteCategories.length !== b.noteCategories.length) return false
   if (a.notes.length !== b.notes.length) return false
+  if (a.attachments.length !== b.attachments.length) return false
   const setA = new Set([
     ...a.statuses.map((item) => 's:' + itemKey(item)),
     ...a.todos.map((item) => 't:' + itemKey(item)),
     ...a.noteCategories.map((item) => 'c:' + itemKey(item)),
     ...a.notes.map((item) => 'n:' + itemKey(item)),
+    ...a.attachments.map((item) => 'a:' + itemKey(item)),
   ])
   for (const item of b.statuses) if (!setA.has('s:' + itemKey(item))) return false
   for (const item of b.todos) if (!setA.has('t:' + itemKey(item))) return false
   for (const item of b.noteCategories) if (!setA.has('c:' + itemKey(item))) return false
   for (const item of b.notes) if (!setA.has('n:' + itemKey(item))) return false
+  for (const item of b.attachments) if (!setA.has('a:' + itemKey(item))) return false
   return true
 }
 
@@ -387,6 +422,7 @@ function isPristine(local: SyncSnapshot): boolean {
     local.todos.length === 0 &&
     local.noteCategories.length === 0 &&
     local.notes.length === 0 &&
+    local.attachments.length === 0 &&
     local.statuses.length === DEFAULT_NAMES.length &&
     local.statuses.every((status) => !status.updatedAt && DEFAULT_NAMES.includes(status.name))
   )

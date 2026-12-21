@@ -18,6 +18,12 @@ import {
 } from '../lib/sync'
 import { applySnapshot, exportSnapshot } from '../lib/db'
 import { makeBackup, parseBackup, type BackupData } from '../lib/backup'
+import {
+  initAttachmentStorage,
+  saveAttachmentFromBase64,
+  saveImageAttachment,
+} from '../lib/attachments'
+import { markdownToNoteHtml, sanitizeNoteHtml } from '../lib/noteHtml'
 import { saveBackupFile } from '../lib/backupFile'
 import { createPasswordConfig, verifyPassword } from '../lib/password'
 import { DEFAULT_COLOR_THEME, isColorTheme } from '../lib/themes'
@@ -124,6 +130,7 @@ export function setColorTheme(colorTheme: ColorTheme): void {
 
 export async function initPlan(): Promise<void> {
   try {
+    await initAttachmentStorage()
     const [theme, colorTheme, lockHash, lockSalt, lockIterations, notesLayout] = await Promise.all([
       db.getSetting('theme', ''),
       db.getSetting('colorTheme', ''),
@@ -149,6 +156,10 @@ export async function initPlan(): Promise<void> {
     state.serverUrl = loadServer()
     state.session = loadSession()
     await refresh()
+    if (!(await db.getSetting('notes.html.v1', ''))) {
+      await migrateNotesToHtml()
+      await db.setSetting('notes.html.v1', '1')
+    }
     if (state.storageMode === 'remote') {
       if (!state.session) {
         state.authOpen = true
@@ -184,6 +195,21 @@ export async function refresh(): Promise<void> {
   for (const [id, note] of pendingNotes) {
     if (!state.notes.some((item) => item.id === id)) state.notes.push(note)
   }
+}
+
+async function migrateNotesToHtml(): Promise<void> {
+  const notes = await db.loadNotes()
+  const stamp = new Date().toISOString()
+  let changed = false
+  for (const note of notes) {
+    if (!note.content.trim()) continue
+    const html = markdownToNoteHtml(note.content)
+    if (html !== note.content) {
+      await db.saveNote({ ...note, content: html, updatedAt: stamp })
+      changed = true
+    }
+  }
+  if (changed) await refresh()
 }
 
 function noteNow(): string {
@@ -327,10 +353,24 @@ export async function newNote(categoryId?: number | null): Promise<Note | null> 
 export function updateNote(id: number, patch: Partial<NoteInput>): void {
   const note = state.notes.find((item) => item.id === id)
   if (!note) return
-  Object.assign(note, patch)
+  const safePatch =
+    patch.content !== undefined ? { ...patch, content: sanitizeNoteHtml(patch.content) } : patch
+  Object.assign(note, safePatch)
   note.updatedAt = noteNow()
   bumpLocalVersion()
   scheduleNotePersist(id)
+}
+
+export async function addNoteImage(file: File): Promise<{ id: string; alt: string } | null> {
+  try {
+    const saved = await saveImageAttachment(file)
+    await db.addAttachment({ uid: saved.id, mime: saved.mime, size: saved.size })
+    scheduleSync()
+    return { id: saved.id, alt: file.name.replace(/\.[^.]+$/, '').slice(0, 60) }
+  } catch (error) {
+    notify(`添加图片失败：${errorText(error)}`)
+    return null
+  }
 }
 
 export async function removeNote(id: number): Promise<void> {
@@ -942,7 +982,13 @@ export function closeDataTransfer(): void {
 
 export async function exportData(): Promise<void> {
   try {
-    const backup = makeBackup(state.statuses, state.todos, state.noteCategories, state.notes)
+    const backup = await makeBackup(
+      state.statuses,
+      state.todos,
+      state.noteCategories,
+      state.notes,
+      await db.loadAttachments(),
+    )
     const saved = await saveBackupFile(backup)
     if (saved) notify('备份已导出')
   } catch (error) {
@@ -965,7 +1011,7 @@ export async function importDataFromText(text: string): Promise<void> {
     {
       title: '导入备份',
       message:
-        `将导入 ${backup.statuses.length} 个状态、${todoCount} 条待办、${backup.noteCategories.length} 个记事分类、${noteCount} 篇记事，并覆盖当前全部数据。` +
+        `将导入 ${backup.statuses.length} 个状态、${todoCount} 条待办、${backup.noteCategories.length} 个记事分类、${noteCount} 篇记事、${backup.attachments.length} 个图片附件，并覆盖当前全部数据。` +
         (state.storageMode === 'remote'
           ? '当前开启了远程同步，导入后这些数据会与云端合并，可能出现重复；建议先切换到「仅本机」再导入。'
           : '') +
@@ -982,14 +1028,30 @@ async function applyImport(backup: BackupData): Promise<void> {
   try {
     for (const timer of noteSaveTimers.values()) window.clearTimeout(timer)
     noteSaveTimers.clear()
-    await db.replaceAllData(backup.statuses, backup.todos, backup.noteCategories, backup.notes)
+    for (const attachment of backup.attachments) {
+      await saveAttachmentFromBase64(attachment.id, attachment.data)
+    }
+    await db.replaceAllData(
+      backup.statuses,
+      backup.todos,
+      backup.noteCategories,
+      backup.notes,
+      backup.attachments.map((attachment) => ({
+        uid: attachment.id,
+        mime: attachment.mime,
+        size: attachment.size,
+        createdAt: attachment.createdAt,
+        updatedAt: attachment.updatedAt,
+        deleted: false,
+      })),
+    )
     closeDayPanel()
     bumpLocalVersion()
     await refresh()
     scheduleSync()
     state.dataTransferOpen = false
     notify(
-      `已导入 ${backup.todos.length} 条待办、${backup.notes.length} 篇记事`,
+      `已导入 ${backup.todos.length} 条待办、${backup.notes.length} 篇记事${backup.attachments.length ? `、${backup.attachments.length} 张图片` : ''}`,
     )
   } catch (error) {
     notify(`导入失败：${errorText(error)}`)

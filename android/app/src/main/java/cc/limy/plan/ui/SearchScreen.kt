@@ -35,7 +35,7 @@ fun SearchScreen(vm: AppViewModel, state: UiState) {
     }.sortedByDescending { it.date }
     val noteResults = if (keyword.isBlank()) emptyList() else state.notes.filter { note ->
         note.title.contains(keyword, ignoreCase = true) ||
-            note.content.contains(keyword, ignoreCase = true) ||
+            noteHtmlPlainText(note.content).contains(keyword, ignoreCase = true) ||
             note.tags.any { it.contains(keyword, ignoreCase = true) }
     }.sortedWith(
         compareByDescending<Note> { it.pinned }
@@ -110,7 +110,7 @@ fun SearchScreen(vm: AppViewModel, state: UiState) {
                     if (noteResults.isNotEmpty()) {
                         item { ResultSection("记事") }
                         items(noteResults, key = { "n${it.id}" }) { note ->
-                            val clean = note.content.replace("\n", " ")
+                            val clean = noteHtmlPlainText(note.content)
                             val title = note.title.trim().ifEmpty { "无标题记事" }
                             val categoryName = state.noteCategories.firstOrNull { it.id == note.categoryId }?.name ?: "未分类"
                             val titleMatches = note.title.contains(keyword, ignoreCase = true)

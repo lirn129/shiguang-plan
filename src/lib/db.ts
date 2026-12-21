@@ -17,6 +17,7 @@ const LS_KEYS = {
   todos: 'shiguang.todos.v1',
   notes: 'shiguang.notes.v2',
   noteCategories: 'shiguang.noteCategories.v1',
+  attachments: 'shiguang.attachments.v1',
   settings: 'shiguang.settings.v1',
 } as const
 
@@ -98,9 +99,19 @@ export interface SyncNote {
   categoryUid: string | null
   title: string
   content: string
+  contentFormat: 'html' | 'markdown'
   tags: string[]
   pinned: boolean
   favorite: boolean
+  createdAt: string
+  updatedAt: string
+  deleted: boolean
+}
+
+export interface SyncAttachment {
+  uid: string
+  mime: string
+  size: number
   createdAt: string
   updatedAt: string
   deleted: boolean
@@ -111,16 +122,18 @@ export interface SyncSnapshot {
   todos: SyncTodo[]
   noteCategories: SyncNoteCategory[]
   notes: SyncNote[]
+  attachments: SyncAttachment[]
 }
 
 export function emptySnapshot(): SyncSnapshot {
-  return { statuses: [], todos: [], noteCategories: [], notes: [] }
+  return { statuses: [], todos: [], noteCategories: [], notes: [], attachments: [] }
 }
 
 type LocalStatus = Status & { uid: string; updatedAt: string; deleted: boolean }
 type LocalTodo = Todo & { uid: string; updatedAt: string; deleted: boolean }
 type LocalNoteCategory = NoteCategory & { uid: string; updatedAt: string; deleted: boolean }
 type LocalNote = Note & { uid: string; deleted: boolean }
+type LocalAttachment = SyncAttachment
 
 function migrateLegacyLocalNotes(): LocalNote[] | null {
   const raw = window.localStorage.getItem(LEGACY_NOTES_KEY)
@@ -181,6 +194,9 @@ function ensureLocalSeed(): void {
   if (!window.localStorage.getItem(LS_KEYS.noteCategories)) {
     writeLocal(LS_KEYS.noteCategories, [])
   }
+  if (!window.localStorage.getItem(LS_KEYS.attachments)) {
+    writeLocal(LS_KEYS.attachments, [])
+  }
   if (!window.localStorage.getItem(LS_KEYS.settings)) {
     writeLocal(LS_KEYS.settings, {})
   }
@@ -192,6 +208,7 @@ function normalizeLocal(): {
   todos: LocalTodo[]
   noteCategories: LocalNoteCategory[]
   notes: LocalNote[]
+  attachments: LocalAttachment[]
 } {
   ensureLocalSeed()
   const rawStatuses = readLocal<Array<Status & Partial<LocalStatus>>>(LS_KEYS.statuses, [])
@@ -250,11 +267,24 @@ function normalizeLocal(): {
     deleted: Boolean(item.deleted),
   }))
 
+  const rawAttachments = readLocal<Array<Partial<LocalAttachment>>>(LS_KEYS.attachments, [])
+  const attachments: LocalAttachment[] = (Array.isArray(rawAttachments) ? rawAttachments : [])
+    .filter((item): item is Partial<LocalAttachment> & { uid: string } => typeof item.uid === 'string' && item.uid.length > 0)
+    .map((item) => ({
+      uid: item.uid,
+      mime: item.mime ?? '',
+      size: Number(item.size) || 0,
+      createdAt: item.createdAt ?? '',
+      updatedAt: item.updatedAt ?? '',
+      deleted: Boolean(item.deleted),
+    }))
+
   writeLocal(LS_KEYS.statuses, statuses)
   writeLocal(LS_KEYS.todos, todos)
   writeLocal(LS_KEYS.noteCategories, noteCategories)
   writeLocal(LS_KEYS.notes, notes)
-  return { statuses, todos, noteCategories, notes }
+  writeLocal(LS_KEYS.attachments, attachments)
+  return { statuses, todos, noteCategories, notes, attachments }
 }
 
 interface StatusRow {
@@ -297,6 +327,26 @@ interface NoteRow {
   created_at: string
   updated_at: string
   deleted: number
+}
+
+interface AttachmentRow {
+  uid: string
+  mime: string
+  size: number
+  created_at: string
+  updated_at: string
+  deleted: number
+}
+
+function rowToAttachment(row: AttachmentRow): SyncAttachment {
+  return {
+    uid: row.uid,
+    mime: row.mime,
+    size: row.size,
+    createdAt: row.created_at || row.updated_at || '',
+    updatedAt: row.updated_at || '',
+    deleted: Boolean(row.deleted),
+  }
 }
 
 function parseTags(raw: string): string[] {
@@ -813,11 +863,65 @@ export async function deleteNoteCategories(ids: number[]): Promise<void> {
   )
 }
 
+export async function addAttachment(input: {
+  uid: string
+  mime: string
+  size: number
+  createdAt?: string
+  updatedAt?: string
+  deleted?: boolean
+}): Promise<void> {
+  const stamp = input.updatedAt || nowIso()
+  const createdAt = input.createdAt || stamp
+  const deleted = input.deleted ? 1 : 0
+  if (IS_TAURI) {
+    const db = await getDatabase()
+    await db.execute(
+      `INSERT INTO attachments (uid, mime, size, created_at, updated_at, deleted)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT(uid) DO UPDATE SET mime = excluded.mime, size = excluded.size,
+         created_at = excluded.created_at, updated_at = excluded.updated_at,
+         deleted = excluded.deleted`,
+      [input.uid, input.mime, input.size, createdAt, stamp, deleted],
+    )
+    return
+  }
+  const { attachments } = normalizeLocal()
+  const next: LocalAttachment = {
+    uid: input.uid,
+    mime: input.mime,
+    size: input.size,
+    createdAt,
+    updatedAt: stamp,
+    deleted: Boolean(input.deleted),
+  }
+  const existingIndex = attachments.findIndex((item) => item.uid === input.uid)
+  if (existingIndex >= 0) attachments[existingIndex] = next
+  else attachments.push(next)
+  writeLocal(LS_KEYS.attachments, attachments)
+}
+
+export async function loadAttachments(): Promise<SyncAttachment[]> {
+  if (IS_TAURI) {
+    const db = await getDatabase()
+    const rows = await db.select<AttachmentRow[]>(
+      'SELECT uid, mime, size, created_at, updated_at, deleted FROM attachments WHERE deleted = 0 ORDER BY updated_at DESC, uid',
+    )
+    return rows.map(rowToAttachment)
+  }
+  return normalizeLocal().attachments.filter((item) => !item.deleted)
+}
+
+export async function removeAttachmentMeta(uid: string): Promise<void> {
+  await addAttachment({ uid, mime: '', size: 0, updatedAt: nowIso(), deleted: true })
+}
+
 export async function replaceAllData(
   statuses: Status[],
   todos: Todo[],
   noteCategories: NoteCategory[],
   notes: Note[],
+  attachments: SyncAttachment[] = [],
 ): Promise<void> {
   const stamp = nowIso()
   if (IS_TAURI) {
@@ -826,6 +930,7 @@ export async function replaceAllData(
     await db.execute('DELETE FROM note_categories')
     await db.execute('DELETE FROM todos')
     await db.execute('DELETE FROM statuses')
+    await db.execute('UPDATE attachments SET deleted = 1, updated_at = ?', [stamp])
 
     for (const status of statuses) {
       await db.execute(
@@ -875,10 +980,19 @@ export async function replaceAllData(
         ],
       )
     }
+    for (const attachment of attachments) {
+      await db.execute(
+        `INSERT INTO attachments (uid, mime, size, created_at, updated_at, deleted)
+         VALUES ($1, $2, $3, $4, $5, 0)
+         ON CONFLICT(uid) DO UPDATE SET mime = excluded.mime, size = excluded.size,
+           created_at = excluded.created_at, updated_at = excluded.updated_at, deleted = 0`,
+        [attachment.uid, attachment.mime, attachment.size, attachment.createdAt || stamp, stamp],
+      )
+    }
     return
   }
 
-  const { noteCategories: oldCategories, notes: oldNotes } = normalizeLocal()
+  const { noteCategories: oldCategories, notes: oldNotes, attachments: oldAttachments } = normalizeLocal()
   void oldCategories
   void oldNotes
 
@@ -928,8 +1042,28 @@ export async function replaceAllData(
     LS_KEYS.todos,
     todos.map((todo) => ({ ...todo, uid: newUid(), updatedAt: stamp, deleted: false })),
   )
+  const nextAttachments: LocalAttachment[] = oldAttachments.map((item) => ({
+    ...item,
+    deleted: true,
+    updatedAt: stamp,
+  }))
+  for (const attachment of attachments) {
+    const next: LocalAttachment = {
+      uid: attachment.uid,
+      mime: attachment.mime,
+      size: attachment.size,
+      createdAt: attachment.createdAt || stamp,
+      updatedAt: stamp,
+      deleted: false,
+    }
+    const index = nextAttachments.findIndex((item) => item.uid === attachment.uid)
+    if (index >= 0) nextAttachments[index] = next
+    else nextAttachments.push(next)
+  }
+
   writeLocal(LS_KEYS.noteCategories, nextCategories)
   writeLocal(LS_KEYS.notes, nextNotes)
+  writeLocal(LS_KEYS.attachments, nextAttachments)
 }
 
 export async function exportSnapshot(): Promise<SyncSnapshot> {
@@ -991,6 +1125,9 @@ export async function exportSnapshot(): Promise<SyncSnapshot> {
               n.created_at, n.updated_at, n.deleted
        FROM notes n LEFT JOIN note_categories c ON c.id = n.category_id`,
     )
+    const attachmentRows = await db.select<AttachmentRow[]>(
+      'SELECT uid, mime, size, created_at, updated_at, deleted FROM attachments',
+    )
     return {
       statuses: statuses.map((row) => ({
         uid: row.uid,
@@ -1023,6 +1160,7 @@ export async function exportSnapshot(): Promise<SyncSnapshot> {
         categoryUid: row.category_uid,
         title: row.title,
         content: row.content,
+        contentFormat: 'html',
         tags: parseTags(row.tags),
         pinned: Boolean(row.pinned),
         favorite: Boolean(row.favorite),
@@ -1030,10 +1168,11 @@ export async function exportSnapshot(): Promise<SyncSnapshot> {
         updatedAt: row.updated_at,
         deleted: Boolean(row.deleted),
       })),
+      attachments: attachmentRows.map(rowToAttachment),
     }
   }
 
-  const { statuses, todos, noteCategories, notes } = normalizeLocal()
+  const { statuses, todos, noteCategories, notes, attachments } = normalizeLocal()
   const categoryUidById = new Map(noteCategories.map((category) => [category.id, category.uid]))
   const statusUidById = new Map(statuses.map((status) => [status.id, status.uid]))
   return {
@@ -1068,6 +1207,7 @@ export async function exportSnapshot(): Promise<SyncSnapshot> {
       categoryUid: note.categoryId !== null ? categoryUidById.get(note.categoryId) ?? null : null,
       title: note.title,
       content: note.content,
+      contentFormat: 'html',
       tags: note.tags,
       pinned: note.pinned,
       favorite: note.favorite,
@@ -1075,6 +1215,7 @@ export async function exportSnapshot(): Promise<SyncSnapshot> {
       updatedAt: note.updatedAt,
       deleted: note.deleted,
     })),
+    attachments,
   }
 }
 
@@ -1086,6 +1227,7 @@ export async function applySnapshot(snapshot: SyncSnapshot, replace = false): Pr
       await db.execute('DELETE FROM note_categories')
       await db.execute('DELETE FROM todos')
       await db.execute('DELETE FROM statuses')
+      await db.execute('DELETE FROM attachments')
     }
     for (const status of snapshot.statuses) {
       await db.execute(
@@ -1157,15 +1299,33 @@ export async function applySnapshot(snapshot: SyncSnapshot, replace = false): Pr
         ],
       )
     }
+    for (const attachment of snapshot.attachments) {
+      await db.execute(
+        `INSERT INTO attachments (uid, mime, size, created_at, updated_at, deleted)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT(uid) DO UPDATE SET mime = excluded.mime, size = excluded.size,
+           created_at = excluded.created_at, updated_at = excluded.updated_at,
+           deleted = excluded.deleted`,
+        [
+          attachment.uid,
+          attachment.mime,
+          attachment.size,
+          attachment.createdAt || attachment.updatedAt || '',
+          attachment.updatedAt,
+          attachment.deleted ? 1 : 0,
+        ],
+      )
+    }
     return
   }
 
-  let { statuses, todos, noteCategories, notes } = normalizeLocal()
+  let { statuses, todos, noteCategories, notes, attachments } = normalizeLocal()
   if (replace) {
     statuses = []
     todos = []
     noteCategories = []
     notes = []
+    attachments = []
   }
 
   const statusByUid = new Map(statuses.map((status) => [status.uid, status]))
@@ -1286,10 +1446,20 @@ export async function applySnapshot(snapshot: SyncSnapshot, replace = false): Pr
     }
   }
 
+  const attachmentMap = new Map(attachments.map((item) => [item.uid, item]))
+  for (const remote of snapshot.attachments) {
+    const existing = attachmentMap.get(remote.uid)
+    if (!existing || remote.updatedAt >= existing.updatedAt) {
+      attachmentMap.set(remote.uid, { ...remote })
+    }
+  }
+  attachments = [...attachmentMap.values()]
+
   writeLocal(LS_KEYS.statuses, statuses)
   writeLocal(LS_KEYS.todos, todos)
   writeLocal(LS_KEYS.noteCategories, noteCategories)
   writeLocal(LS_KEYS.notes, notes)
+  writeLocal(LS_KEYS.attachments, attachments)
 }
 
 export async function getSetting(key: string, fallback: string): Promise<string> {

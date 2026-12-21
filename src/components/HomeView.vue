@@ -25,6 +25,7 @@ import {
   type DayCell,
 } from '../lib/date'
 import type { Todo } from '../types'
+import { htmlToPlainText } from '../lib/noteHtml'
 import {
   categoryById,
   newNote,
@@ -176,7 +177,7 @@ const recentNotes = computed<RecentNote[]>(() =>
     .map((note) => ({
       id: note.id,
       title: note.title.trim() || '无标题记事',
-      snippet: note.content.replace(/\s+/g, ' ').trim() || '（空记事）',
+      snippet: htmlToPlainText(note.content).replace(/\s+/g, ' ').trim() || '（空记事）',
       meta: categoryById(note.categoryId)?.name ?? '未分类',
     })),
 )

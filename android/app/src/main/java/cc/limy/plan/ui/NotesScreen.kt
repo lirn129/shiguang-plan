@@ -83,7 +83,9 @@ private fun flattenCategories(categories: List<NoteCategory>): List<FlatCategory
 private fun noteDisplayTitle(note: Note): String = note.title.trim().ifEmpty { "无标题记事" }
 
 private fun noteSnippet(note: Note): String =
-    note.content.replace(Regex("\\s+"), " ").trim().ifEmpty { "暂无内容" }
+    noteHtmlPlainText(note.content).ifEmpty {
+        if (Regex("<img\\b", RegexOption.IGNORE_CASE).containsMatchIn(note.content)) "图片记事" else "暂无内容"
+    }
 
 private fun formatNoteTime(iso: String): String {
     if (iso.isBlank()) return "刚刚"
@@ -704,30 +706,19 @@ private fun NoteEditorScreen(
             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
         )
 
-        BasicTextField(
-            value = note.content,
-            onValueChange = { vm.updateNoteContent(note.id, it) },
+        androidx.compose.foundation.text.selection.SelectionContainer(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .padding(vertical = 8.dp),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(
+        ) {
+            Text(
+                text = noteHtmlAnnotatedString(note.content),
+                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
                 color = MaterialTheme.colorScheme.onSurface,
-                lineHeight = 25.sp,
-            ),
-            decorationBox = { inner ->
-                Box {
-                    if (note.content.isEmpty()) {
-                        Text(
-                            "开始写点什么…",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                        )
-                    }
-                    inner()
-                }
-            },
-        )
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         Row(
             Modifier
@@ -736,12 +727,12 @@ private fun NoteEditorScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                "${note.content.length} 字",
+                "${noteHtmlPlainText(note.content).length} 字",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "自动保存",
+                "只读渲染 · 编辑工具栏待后续版本",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -1,4 +1,4 @@
-use std::path::Path as StdPath;
+use std::path::{Path as StdPath, PathBuf};
 use sha2::{Digest, Sha384};
 use tauri::Manager;
 use tauri_plugin_sql::{Migration, MigrationKind};
@@ -30,6 +30,7 @@ fn repair_migration_line_endings(db_path: &StdPath) {
         (3, include_str!("../migrations/003_todos.sql")),
         (4, include_str!("../migrations/004_sync.sql")),
         (5, include_str!("../migrations/005_notes.sql")),
+        (6, include_str!("../migrations/006_attachments.sql")),
     ];
 
     let sync_schema_present = |conn: &rusqlite::Connection| -> bool {
@@ -99,6 +100,71 @@ fn repair_migration_line_endings(db_path: &StdPath) {
     }
 }
 
+fn attachments_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("attachments");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
+}
+
+fn validate_attachment_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > 90
+        || id.contains("..")
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' || ch == '-')
+    {
+        return Err("附件 ID 无效".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn attachment_dir(app: tauri::AppHandle) -> Result<String, String> {
+    Ok(attachments_dir(&app)?.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn save_attachment(app: tauri::AppHandle, id: String, data: Vec<u8>) -> Result<(), String> {
+    validate_attachment_id(&id)?;
+    if data.len() > 20 * 1024 * 1024 {
+        return Err("图片过大（最大 20MB）".into());
+    }
+    let path = attachments_dir(&app)?.join(&id);
+    std::fs::write(path, data).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn read_attachment(app: tauri::AppHandle, id: String) -> Result<Vec<u8>, String> {
+    validate_attachment_id(&id)?;
+    let path = attachments_dir(&app)?.join(&id);
+    std::fs::read(path).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn delete_attachment(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    validate_attachment_id(&id)?;
+    let path = attachments_dir(&app)?.join(&id);
+    if path.exists() {
+        std::fs::remove_file(path).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn attachment_exists(app: tauri::AppHandle, id: String) -> bool {
+    if validate_attachment_id(&id).is_err() {
+        return false;
+    }
+    attachments_dir(&app)
+        .map(|dir| dir.join(&id).is_file())
+        .unwrap_or(false)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // WebKitGTK 在 Wayland/XWayland 下的 DMA-BUF 合成会导致重绘闪烁，启用官方回退渲染
@@ -138,6 +204,12 @@ pub fn run() {
             sql: include_str!("../migrations/005_notes.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 6,
+            description: "create_attachments",
+            sql: include_str!("../migrations/006_attachments.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
@@ -157,6 +229,13 @@ pub fn run() {
                 .add_migrations("sqlite:plan.db", migrations)
                 .build(),
         )
+        .invoke_handler(tauri::generate_handler![
+            attachment_dir,
+            save_attachment,
+            read_attachment,
+            delete_attachment,
+            attachment_exists
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

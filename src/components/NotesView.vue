@@ -5,12 +5,12 @@ import {
   ChevronRight,
   Columns2,
   Columns3,
-  Eye,
   FileText,
   Folder,
   FolderOpen,
   FolderPlus,
   Inbox,
+  Lock,
   NotebookPen,
   Pencil,
   Pin,
@@ -22,7 +22,8 @@ import {
   X,
 } from '@lucide/vue'
 import type { Note, NoteCategory } from '../types'
-import { renderMarkdown } from '../lib/markdown'
+import NoteEditor from './NoteEditor.vue'
+import { htmlToPlainText, isNoteHtmlEmpty } from '../lib/noteHtml'
 import {
   addNoteCategory,
   categoryById,
@@ -66,9 +67,9 @@ const tagInput = ref('')
 const collapsedIds = ref<Set<number>>(new Set())
 const categoryDialog = ref<CategoryDialogState | null>(null)
 const categoryNameInput = ref<HTMLInputElement | null>(null)
-const previewMode = ref(window.localStorage.getItem('shiguang.notes.preview') !== '0')
-watch(previewMode, (value) => {
-  window.localStorage.setItem('shiguang.notes.preview', value ? '1' : '0')
+const readOnly = ref(window.localStorage.getItem('shiguang.notes.readonly') === '1')
+watch(readOnly, (value) => {
+  window.localStorage.setItem('shiguang.notes.readonly', value ? '1' : '0')
 })
 
 const activeCategoryIds = computed(() => new Set(state.noteCategories.map((category) => category.id)))
@@ -174,7 +175,9 @@ const filteredNotes = computed<Note[]>(() => {
   const keyword = query.value.trim().toLowerCase()
   if (keyword) {
     list = list.filter((note) =>
-      `${note.title}\n${note.content}\n${note.tags.join(' ')}`.toLowerCase().includes(keyword),
+      `${note.title}\n${htmlToPlainText(note.content)}\n${note.tags.join(' ')}`
+        .toLowerCase()
+        .includes(keyword),
     )
   }
   return [...list].sort(
@@ -191,14 +194,8 @@ const activeNote = computed<Note | null>(
 const activeCategoryName = computed(() =>
   activeNote.value ? categoryById(activeNote.value.categoryId)?.name ?? '未分类' : '',
 )
-const renderedContent = computed(() => renderMarkdown(activeNote.value?.content ?? ''))
-
-watch(activeNote, (note) => {
-  if (note && !note.title.trim() && !note.content.trim()) previewMode.value = false
-})
-
 function startNewNote(): void {
-  previewMode.value = false
+  readOnly.value = false
   void newNote()
 }
 
@@ -227,8 +224,9 @@ function noteTitle(note: Note): string {
 }
 
 function noteSnippet(note: Note): string {
-  const text = note.content.replace(/\s+/g, ' ').trim()
-  return text || '暂无内容'
+  const text = htmlToPlainText(note.content).replace(/\s+/g, ' ').trim()
+  if (text) return text
+  return isNoteHtmlEmpty(note.content) ? '暂无内容' : '图片记事'
 }
 
 function formatTime(iso: string): string {
@@ -246,44 +244,28 @@ function formatTime(iso: string): string {
 }
 
 function onTitleInput(event: Event): void {
-  if (!activeNote.value) return
+  if (!activeNote.value || readOnly.value) return
   updateNote(activeNote.value.id, { title: (event.target as HTMLInputElement).value })
 }
 
-function onContentInput(event: Event): void {
-  if (!activeNote.value) return
-  updateNote(activeNote.value.id, { content: (event.target as HTMLTextAreaElement).value })
+function onEditorUpdate(html: string): void {
+  if (!activeNote.value || readOnly.value) return
+  updateNote(activeNote.value.id, { content: html })
 }
 
 function togglePin(): void {
-  if (!activeNote.value) return
+  if (!activeNote.value || readOnly.value) return
   updateNote(activeNote.value.id, { pinned: !activeNote.value.pinned })
 }
 
 function toggleFavorite(): void {
-  if (!activeNote.value) return
+  if (!activeNote.value || readOnly.value) return
   updateNote(activeNote.value.id, { favorite: !activeNote.value.favorite })
-}
-
-function onPreviewClick(event: MouseEvent): void {
-  const target = event.target as HTMLElement | null
-  const anchor = target?.closest('a[href]') as HTMLAnchorElement | null
-  if (!anchor) return
-  event.preventDefault()
-  const href = anchor.getAttribute('href') ?? ''
-  if (!/^(https?:|mailto:)/i.test(href)) return
-  if ('__TAURI_INTERNALS__' in window) {
-    import('@tauri-apps/plugin-opener')
-      .then(({ openUrl }) => openUrl(href))
-      .catch(() => undefined)
-  } else {
-    window.open(href, '_blank', 'noopener,noreferrer')
-  }
 }
 
 function onCategoryChange(event: Event): void {
   const note = activeNote.value
-  if (!note) return
+  if (!note || readOnly.value) return
   const value = (event.target as HTMLSelectElement).value
   const categoryId = value ? Number(value) : null
   updateNote(note.id, { categoryId })
@@ -295,7 +277,7 @@ function onCategoryChange(event: Event): void {
 
 function addTag(): void {
   const note = activeNote.value
-  if (!note) return
+  if (!note || readOnly.value) return
   const raw = tagInput.value.trim().replace(/^#+/, '').trim()
   if (!raw) {
     tagInput.value = ''
@@ -309,6 +291,7 @@ function addTag(): void {
 }
 
 function onTagKeydown(event: KeyboardEvent): void {
+  if (readOnly.value) return
   if (event.key === 'Enter' || event.key === ',') {
     event.preventDefault()
     addTag()
@@ -320,7 +303,7 @@ function onTagKeydown(event: KeyboardEvent): void {
 }
 
 function removeTag(tag: string): void {
-  if (!activeNote.value) return
+  if (!activeNote.value || readOnly.value) return
   updateNote(activeNote.value.id, {
     tags: activeNote.value.tags.filter((item) => item !== tag),
   })
@@ -328,7 +311,7 @@ function removeTag(tag: string): void {
 
 function deleteActiveNote(): void {
   const note = activeNote.value
-  if (!note) return
+  if (!note || readOnly.value) return
   const title = noteTitle(note)
   requestConfirm(
     {
@@ -591,6 +574,7 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
             type="text"
             placeholder="无标题记事"
             maxlength="120"
+            :readonly="readOnly"
             @input="onTitleInput"
           />
           <div class="editor-actions">
@@ -598,6 +582,7 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
               class="tool-btn"
               :class="{ active: activeNote.pinned }"
               :title="activeNote.pinned ? '取消置顶' : '置顶记事'"
+              :disabled="readOnly"
               @click="togglePin"
             >
               <Pin :size="16" :stroke-width="1.9" />
@@ -606,11 +591,12 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
               class="tool-btn favorite"
               :class="{ active: activeNote.favorite }"
               :title="activeNote.favorite ? '取消收藏' : '收藏记事'"
+              :disabled="readOnly"
               @click="toggleFavorite"
             >
               <Star :size="16" :stroke-width="1.9" :fill="activeNote.favorite ? 'currentColor' : 'none'" />
             </button>
-            <button class="tool-btn danger" title="删除记事" @click="deleteActiveNote">
+            <button class="tool-btn danger" title="删除记事" :disabled="readOnly" @click="deleteActiveNote">
               <Trash2 :size="16" :stroke-width="1.9" />
             </button>
           </div>
@@ -620,7 +606,7 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
           <label class="category-field">
             <Folder :size="13" :stroke-width="1.9" />
             <span>分类</span>
-            <select :value="activeNote.categoryId ?? ''" @change="onCategoryChange">
+            <select :value="activeNote.categoryId ?? ''" :disabled="readOnly" @change="onCategoryChange">
               <option value="">未分类</option>
               <option
                 v-for="item in flatTree"
@@ -632,43 +618,32 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
             </select>
           </label>
           <div class="editor-meta-right">
-            <div class="editor-mode" role="tablist" aria-label="记事内容显示模式">
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="!previewMode"
-                :class="{ active: !previewMode }"
-                title="编辑 Markdown 原文"
-                @click="previewMode = false"
-              >
-                <Pencil :size="12" :stroke-width="2" />
-                编辑
-              </button>
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="previewMode"
-                :class="{ active: previewMode }"
-                title="预览 Markdown 渲染结果"
-                @click="previewMode = true"
-              >
-                <Eye :size="12" :stroke-width="2" />
-                预览
-              </button>
-            </div>
+            <button
+              type="button"
+              class="readonly-toggle"
+              :class="{ active: readOnly }"
+              :aria-pressed="readOnly"
+              :title="readOnly ? '退出只读模式' : '进入只读模式（隐藏工具栏并禁止编辑）'"
+              @click="readOnly = !readOnly"
+            >
+              <Lock v-if="readOnly" :size="12" :stroke-width="2" />
+              <Pencil v-else :size="12" :stroke-width="2" />
+              {{ readOnly ? '退出只读' : '只读模式' }}
+            </button>
             <span class="editor-time">更新于 {{ formatTime(activeNote.updatedAt) }}</span>
           </div>
         </div>
 
-        <div class="editor-tags">
+        <div v-if="!readOnly || activeNote.tags.length" class="editor-tags">
           <Tag :size="13" :stroke-width="1.9" class="tag-icon" />
           <span v-for="tag in activeNote.tags" :key="tag" class="tag-chip">
             #{{ tag }}
-            <button title="移除标签" @click="removeTag(tag)">
+            <button v-if="!readOnly" title="移除标签" @click="removeTag(tag)">
               <X :size="10" :stroke-width="2.4" />
             </button>
           </span>
           <input
+            v-if="!readOnly"
             v-model="tagInput"
             class="tag-input"
             type="text"
@@ -679,32 +654,19 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
           />
         </div>
 
-        <div
-          v-if="previewMode"
-          class="editor-preview markdown-body"
-          title="双击切换到编辑"
-          @click="onPreviewClick"
-          @dblclick="previewMode = false"
-        >
-          <div v-if="!activeNote.content.trim()" class="preview-empty">
-            还没有内容，切换到「编辑」开始写点什么…
-          </div>
-          <div v-else v-html="renderedContent"></div>
-        </div>
-        <textarea
-          v-else
-          class="editor-content"
-          :value="activeNote.content"
-          placeholder="开始写点什么…（支持 Markdown 格式）"
-          @input="onContentInput"
-        ></textarea>
+        <NoteEditor
+          :key="activeNote.id"
+          :model-value="activeNote.content"
+          :read-only="readOnly"
+          @update:model-value="onEditorUpdate"
+        />
 
         <footer class="editor-foot">
-          <span>{{ activeNote.content.length }} 字</span>
+          <span>{{ htmlToPlainText(activeNote.content).length }} 字</span>
           <span class="foot-dot"></span>
           <span>{{ activeCategoryName }}</span>
           <span class="foot-spacer"></span>
-          <span>{{ previewMode ? 'Markdown 预览' : 'Markdown · 自动保存' }}</span>
+          <span>{{ readOnly ? '只读模式' : '自动保存' }}</span>
         </footer>
       </template>
     </article>
@@ -1379,6 +1341,10 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
   opacity: 0.6;
 }
 
+.title-input[readonly] {
+  cursor: default;
+}
+
 .editor-actions {
   display: flex;
   align-items: center;
@@ -1396,9 +1362,14 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
   transition: color 0.16s var(--ease-soft), background-color 0.16s var(--ease-soft);
 }
 
-.tool-btn:hover {
+.tool-btn:hover:not(:disabled) {
   color: var(--text);
   background: var(--surface-2);
+}
+
+.tool-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .tool-btn.active {
@@ -1459,36 +1430,31 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
   white-space: nowrap;
 }
 
-.editor-mode {
-  display: flex;
-  gap: 1px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-
-.editor-mode button {
+.readonly-toggle {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
   font-size: 11px;
   font-weight: 500;
-  color: var(--text-3);
   transition: color 0.16s var(--ease-soft), background-color 0.16s var(--ease-soft),
-    box-shadow 0.16s var(--ease-soft);
+    border-color 0.16s var(--ease-soft);
 }
 
-.editor-mode button:hover {
+.readonly-toggle:hover {
   color: var(--text);
+  border-color: var(--border-strong);
 }
 
-.editor-mode button.active {
-  color: var(--text);
-  background: var(--surface-solid);
-  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.1);
+.readonly-toggle.active {
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-soft);
 }
 
 .editor-preview {
