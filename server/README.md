@@ -5,7 +5,8 @@
 - Rust + Axum + SQLite，单文件可执行
 - 支持两种用法：**内置**（直接跑在自己电脑上）和**外置**（部署到 NAS / VPS）
 - 密码用 Argon2 加盐哈希存储，登录后发放 30 天有效的 JWT
-- 数据按用户隔离，每个用户一份 `{ statuses, todos, notes }` 快照，带版本号做冲突检测
+- 数据按用户隔离，每个用户一份 `{ statuses, todos, noteCategories, notes, attachments }` 快照，带版本号做冲突检测
+- 支持记事图片附件独立上传 / 下载（按用户隔离，存储在 SQLite BLOB 中）
 
 ## 快速开始
 
@@ -67,30 +68,37 @@ docker run -d --name shiguang-server \
 | GET | `/api/me` | 当前账号 |
 | GET | `/api/data` | `{ revision, data }` |
 | PUT | `/api/data` | `{ base_revision, data }` → `{ revision }`；版本不一致返回 409 |
+| PUT | `/api/attachments/{uid}` | 上传图片附件（原始二进制请求体，最大 12 MB） |
+| GET | `/api/attachments/{uid}` | 下载图片附件（返回图片 Content-Type 与二进制内容） |
+| DELETE | `/api/attachments/{uid}` | 删除图片附件 |
 
-`data` 结构：
+`data` 结构（v0.3.0）：
 
 ```json
 {
-  "statuses": [{ "uid": "...", "name": "待办", "color": "#3b82f6", "sortOrder": 0, "updatedAt": "2026-12-08T10:00:00.000Z", "deleted": false }],
+  "statuses": [{ "uid": "...", "name": "待办", "color": "#3b82f6", "sortOrder": 0, "updatedAt": "...", "deleted": false }],
   "todos": [{ "uid": "...", "date": "2026-12-08", "title": "买菜", "statusUid": "...", "done": false, "sortOrder": 1, "updatedAt": "...", "deleted": false }],
-  "notes": [{ "date": "2026-12-08", "content": "今天…", "updatedAt": "...", "deleted": false }]
+  "noteCategories": [{ "uid": "...", "name": "工作", "parentUid": null, "sortOrder": 0, "updatedAt": "...", "deleted": false }],
+  "notes": [{ "uid": "...", "categoryUid": null, "title": "标题", "content": "<p>受限 HTML</p>", "contentFormat": "html", "tags": [], "pinned": false, "favorite": false, "createdAt": "...", "updatedAt": "...", "deleted": false }],
+  "attachments": [{ "uid": "abc123.webp", "mime": "image/webp", "size": 12345, "createdAt": "...", "updatedAt": "...", "deleted": false }]
 }
 ```
+
+附件接口要求与数据接口相同的 `Authorization: Bearer <token>`；不同用户的附件互相隔离。附件只允许 `png / jpg / jpeg / gif / webp / bmp`，ID 形如 `<字母数字_-不超过80位>.<扩展名>`，单文件上限 12 MB。
 
 ## 安全限制
 
 - 登录按用户名限流：5 分钟内最多 10 次，超出返回 429
 - 注册按用户名限流：10 分钟内最多 5 次
 - 设置 `SHIGUANG_ALLOW_REGISTER=0` 可关闭开放注册
-- 数据接口请求体上限 8 MB
+- 数据接口请求体上限 8 MB；附件上传上限 12 MB
 
 ## 部署建议
 
 - 公网访问请放在 HTTPS 反向代理（Nginx / Caddy / Cloudflare Tunnel）后面，不要直接暴露明文 HTTP
 - 建议用 systemd 或 Docker 的 `restart` 策略常驻
 - 定期备份 `shiguang.db` 与 `secret.key`
-- 服务端不做限流，公网部署建议在反向代理层加基本限流和访问日志
+- 服务端已内置登录/注册限流，公网部署仍建议在反向代理层增加访问日志与额外限流
 
 ## systemd 示例
 

@@ -11,8 +11,9 @@ use argon2::{
     Argon2,
 };
 use axum::{
-    extract::{DefaultBodyLimit, State},
-    http::{HeaderMap, StatusCode},
+    body::{Body, Bytes},
+    extract::{DefaultBodyLimit, Path as AxumPath, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -143,6 +144,124 @@ async fn health() -> Json<Value> {
     Json(json!({ "ok": true, "service": "shiguang-server", "version": env!("CARGO_PKG_VERSION") }))
 }
 
+fn valid_attachment_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > 90 || id.contains("..") {
+        return false;
+    }
+    let Some((base, ext)) = id.rsplit_once('.') else {
+        return false;
+    };
+    if base.is_empty() || base.len() > 80 {
+        return false;
+    }
+    let base_ok = base
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+    let ext_ok = matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
+    );
+    base_ok && ext_ok
+}
+
+fn attachment_mime(id: &str) -> &'static str {
+    match id.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref() {
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("bmp") => "image/bmp",
+        _ => "application/octet-stream",
+    }
+}
+
+const MAX_ATTACHMENT_BYTES: usize = 12 * 1024 * 1024;
+
+async fn put_attachment(
+    State(state): State<Arc<AppState>>,
+    AxumPath(uid): AxumPath<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, Response> {
+    let (user_id, _) = auth_user(&state, &headers)?;
+    if !valid_attachment_id(&uid) {
+        return Err(err(StatusCode::BAD_REQUEST, "附件 ID 无效"));
+    }
+    if body.is_empty() {
+        return Err(err(StatusCode::BAD_REQUEST, "附件内容为空"));
+    }
+    if body.len() > MAX_ATTACHMENT_BYTES {
+        return Err(err(StatusCode::PAYLOAD_TOO_LARGE, "附件过大（最大 12MB）"));
+    }
+    let mime = attachment_mime(&uid);
+    let now = now_ts();
+    let db = state.db.lock().unwrap();
+    db.execute(
+        "INSERT INTO attachments (user_id, uid, mime, size, data, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(user_id, uid) DO UPDATE SET mime = excluded.mime,
+           size = excluded.size, data = excluded.data, updated_at = excluded.updated_at",
+        params![user_id, uid, mime, body.len() as i64, body.as_ref(), now],
+    )
+    .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "数据库错误"))?;
+    Ok(Json(json!({ "ok": true, "uid": uid, "mime": mime, "size": body.len() })))
+}
+
+async fn get_attachment(
+    State(state): State<Arc<AppState>>,
+    AxumPath(uid): AxumPath<String>,
+    headers: HeaderMap,
+) -> Result<Response, Response> {
+    let (user_id, _) = auth_user(&state, &headers)?;
+    if !valid_attachment_id(&uid) {
+        return Err(err(StatusCode::BAD_REQUEST, "附件 ID 无效"));
+    }
+    let db = state.db.lock().unwrap();
+    let row: Option<(String, i64, Vec<u8>)> = db
+        .query_row(
+            "SELECT mime, size, data FROM attachments WHERE user_id = ?1 AND uid = ?2",
+            params![user_id, uid],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "数据库错误"))?;
+    let Some((mime, size, data)) = row else {
+        return Err(err(StatusCode::NOT_FOUND, "附件不存在"));
+    };
+    let mut response = Response::new(Body::from(data));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_LENGTH,
+        HeaderValue::from_str(&size.to_string()).unwrap_or(HeaderValue::from_static("0")),
+    );
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=31536000, immutable"),
+    );
+    Ok(response)
+}
+
+async fn delete_attachment(
+    State(state): State<Arc<AppState>>,
+    AxumPath(uid): AxumPath<String>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Response> {
+    let (user_id, _) = auth_user(&state, &headers)?;
+    if !valid_attachment_id(&uid) {
+        return Err(err(StatusCode::BAD_REQUEST, "附件 ID 无效"));
+    }
+    let db = state.db.lock().unwrap();
+    db.execute(
+        "DELETE FROM attachments WHERE user_id = ?1 AND uid = ?2",
+        params![user_id, uid],
+    )
+    .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "数据库错误"))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 async fn register(
     State(state): State<Arc<AppState>>,
     Json(input): Json<AuthInput>,
@@ -264,7 +383,13 @@ async fn put_data(
 }
 
 fn empty_snapshot() -> Value {
-    json!({ "statuses": [], "todos": [], "notes": [], "settings": [] })
+    json!({
+        "statuses": [],
+        "todos": [],
+        "noteCategories": [],
+        "notes": [],
+        "attachments": []
+    })
 }
 
 fn load_secret(path: &Path) -> String {
@@ -308,9 +433,53 @@ fn init_db(path: &PathBuf) -> rusqlite::Result<Connection> {
            revision INTEGER NOT NULL DEFAULT 0,
            payload TEXT NOT NULL,
            updated_at INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS attachments (
+           user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+           uid TEXT NOT NULL,
+           mime TEXT NOT NULL,
+           size INTEGER NOT NULL,
+           data BLOB NOT NULL,
+           updated_at INTEGER NOT NULL,
+           PRIMARY KEY (user_id, uid)
          );",
     )?;
     Ok(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_ids_are_validated() {
+        assert!(valid_attachment_id("abc123.webp"));
+        assert!(valid_attachment_id("a_b-c.png"));
+        assert!(valid_attachment_id("A.JPG"));
+        assert!(!valid_attachment_id(""));
+        assert!(!valid_attachment_id("../secret.png"));
+        assert!(!valid_attachment_id("abc"));
+        assert!(!valid_attachment_id("abc.svg"));
+        assert!(!valid_attachment_id("abc.png.exe"));
+        assert!(!valid_attachment_id("bad name.png"));
+        assert!(!valid_attachment_id(".png"));
+    }
+
+    #[test]
+    fn attachment_mime_matches_extension() {
+        assert_eq!(attachment_mime("a.webp"), "image/webp");
+        assert_eq!(attachment_mime("a.PNG"), "image/png");
+        assert_eq!(attachment_mime("a.jpeg"), "image/jpeg");
+        assert_eq!(attachment_mime("a.unknown"), "application/octet-stream");
+    }
+
+    #[test]
+    fn empty_snapshot_has_current_shape() {
+        let snapshot = empty_snapshot();
+        assert!(snapshot["statuses"].as_array().unwrap().is_empty());
+        assert!(snapshot["noteCategories"].as_array().is_some());
+        assert!(snapshot["attachments"].as_array().is_some());
+    }
 }
 
 #[tokio::main]
@@ -350,6 +519,13 @@ async fn main() {
         .route("/api/login", post(login))
         .route("/api/me", get(me))
         .route("/api/data", get(get_data).put(put_data))
+        .route(
+            "/api/attachments/{uid}",
+            get(get_attachment)
+                .put(put_attachment)
+                .delete(delete_attachment)
+                .layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)),
+        )
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .layer(cors)
         .with_state(state);
