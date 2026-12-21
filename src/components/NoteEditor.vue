@@ -889,7 +889,8 @@ onBeforeUnmount(() => {
   gap: 2px;
   height: 28px;
   padding: 0 4px 0 6px;
-  border-radius: 7px;
+  border-radius: 9px;
+  border: 1px solid transparent;
   color: var(--text-2);
   transition: color 0.14s var(--ease-soft), background-color 0.14s var(--ease-soft);
 }
@@ -897,6 +898,11 @@ onBeforeUnmount(() => {
 .tb-select-wrap:hover {
   color: var(--text);
   background: var(--surface-solid);
+  border-color: var(--border);
+}
+
+.tb-select-wrap:focus-within {
+  border-color: var(--accent);
 }
 
 .tb-select-icon,
@@ -910,14 +916,16 @@ onBeforeUnmount(() => {
 
 .tb-select {
   appearance: none;
+  -webkit-appearance: none;
   border: 0;
   outline: 0;
+  box-shadow: none;
   background: transparent;
   color: inherit;
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  padding: 0 12px 0 1px;
+  padding: 0 14px 0 2px;
 }
 
 .tb-select option {
@@ -954,7 +962,7 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface-solid);
-  box-shadow: var(--shadow-pop);
+  box-shadow: 0 10px 26px -16px rgba(16, 24, 40, 0.24), 0 2px 6px rgba(16, 24, 40, 0.05);
 }
 
 .color-popover {

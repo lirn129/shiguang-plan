@@ -1105,15 +1105,39 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
 
 .tag-filter {
   flex: none;
-  max-width: 104px;
+  max-width: 112px;
   height: 31px;
-  padding: 0 6px;
+  padding: 0 24px 0 9px;
   border-radius: 9px;
   border: 1px solid var(--border);
-  background: var(--surface-2);
+  background-color: var(--surface-2);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c8594' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  background-size: 10px;
   color: var(--text-2);
   font-size: 11.5px;
+  line-height: 1;
   outline: 0;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  transition: border-color 0.16s var(--ease-soft), color 0.16s var(--ease-soft);
+}
+
+.tag-filter:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.tag-filter:focus {
+  border-color: var(--accent);
+}
+
+.tag-filter option {
+  background: var(--surface-solid);
+  color: var(--text);
 }
 
 .note-list {
@@ -1409,13 +1433,43 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
 .category-field select {
   max-width: 190px;
   height: 28px;
-  padding: 0 7px;
-  border-radius: 8px;
+  padding: 0 24px 0 9px;
+  border-radius: 9px;
   border: 1px solid var(--border);
-  background: var(--surface-2);
+  background-color: var(--surface-2);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c8594' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+  background-size: 10px;
   color: var(--text-2);
   font-size: 12px;
+  line-height: 1;
   outline: 0;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  transition: border-color 0.16s var(--ease-soft), color 0.16s var(--ease-soft),
+    background-color 0.16s var(--ease-soft);
+}
+
+.category-field select:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.category-field select:focus {
+  border-color: var(--accent);
+}
+
+.category-field select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.category-field select option {
+  background: var(--surface-solid);
+  color: var(--text);
 }
 
 .editor-meta-right {
@@ -1789,12 +1843,29 @@ function categoryOptionLabel(item: { category: NoteCategory; depth: number }): s
 .dialog-field select {
   height: 36px;
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: 9px;
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
   color: var(--text);
   font-size: 13px;
   outline: 0;
+  box-shadow: none;
+}
+
+.dialog-field select {
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c8594' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 11px;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.dialog-field select option {
+  background: var(--surface-solid);
+  color: var(--text);
 }
 
 .dialog-field input:focus,
