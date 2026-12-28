@@ -41,12 +41,14 @@ fun DaySheet(vm: AppViewModel, state: UiState, dateKey: String) {
     ModalBottomSheet(
         onDismissRequest = close,
         sheetState = sheetState,
+        modifier = Modifier.fillMaxHeight(),
         containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .weight(1f)
                 .imePadding()
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 24.dp),
@@ -121,14 +123,20 @@ fun DaySheet(vm: AppViewModel, state: UiState, dateKey: String) {
             }
             Spacer(Modifier.height(8.dp))
             if (todos.isEmpty()) {
-                Text(
-                    "这一天还没有待办，在上方输入一条吧。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 18.dp),
-                )
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Text(
+                        "这一天还没有待办，在上方输入一条吧。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 18.dp),
+                    )
+                }
             } else {
-                LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                LazyColumn(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
                     items(todos, key = { it.id }) { todo ->
                         DayTodoRow(vm, state, todo)
                     }
