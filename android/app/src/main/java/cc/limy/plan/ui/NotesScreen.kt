@@ -82,10 +82,7 @@ private fun flattenCategories(categories: List<NoteCategory>): List<FlatCategory
 
 private fun noteDisplayTitle(note: Note): String = note.title.trim().ifEmpty { "无标题记事" }
 
-private fun noteSnippet(note: Note): String =
-    noteHtmlPlainText(note.content).ifEmpty {
-        if (Regex("<img\\b", RegexOption.IGNORE_CASE).containsMatchIn(note.content)) "图片记事" else "暂无内容"
-    }
+private fun noteSnippet(note: Note): String = notePreviewText(note.content)
 
 private fun formatNoteTime(iso: String): String {
     if (iso.isBlank()) return "刚刚"

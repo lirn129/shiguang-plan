@@ -330,7 +330,7 @@ private fun RecentNotesCard(vm: AppViewModel, state: UiState) {
                             }
                         }
                         Text(
-                            "${note.content.replace(Regex("\\s+"), " ").trim().ifEmpty { "暂无内容" }} · $categoryName",
+                            "${notePreviewText(note.content)} · $categoryName",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

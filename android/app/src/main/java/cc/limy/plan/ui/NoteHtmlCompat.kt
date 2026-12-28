@@ -11,6 +11,11 @@ fun noteHtmlPlainText(html: String): String =
         Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString().replace(whitespace, " ").trim()
     }.getOrDefault(html.replace(Regex("<[^>]+>"), " ").replace(whitespace, " ").trim())
 
+fun notePreviewText(html: String): String =
+    noteHtmlPlainText(html).ifEmpty {
+        if (Regex("<img\\b", RegexOption.IGNORE_CASE).containsMatchIn(html)) "图片记事" else "暂无内容"
+    }
+
 fun noteHtmlAnnotatedString(html: String): AnnotatedString =
     runCatching { AnnotatedString.fromHtml(html) }
         .getOrElse { AnnotatedString(noteHtmlPlainText(html)) }
