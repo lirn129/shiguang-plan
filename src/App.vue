@@ -34,6 +34,18 @@ import {
   syncNow,
 } from './store/plan'
 
+const EDITABLE_SELECTOR =
+  'input, textarea, [contenteditable="true"], [contenteditable=""], [contenteditable="plaintext-only"]'
+
+function handleContextMenu(event: MouseEvent) {
+  const target = event.target
+  if (target instanceof Element && target.closest(EDITABLE_SELECTOR)) return
+  // 有选中文本时保留右键复制菜单
+  const selection = window.getSelection()
+  if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) return
+  event.preventDefault()
+}
+
 function handleKeydown(event: KeyboardEvent) {
   if (state.locked) return
 
@@ -74,6 +86,7 @@ let unlistenClose: (() => void) | undefined
 onMounted(() => {
   void initPlan()
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('contextmenu', handleContextMenu)
 
   if (typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     import('@tauri-apps/api/window')
@@ -98,6 +111,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('contextmenu', handleContextMenu)
   unlistenClose?.()
 })
 </script>
