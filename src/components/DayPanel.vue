@@ -408,15 +408,33 @@ watch(
 }
 
 .todo-status-select {
-  width: 72px;
+  width: 78px;
   height: 32px;
   flex: none;
   border: 1px solid var(--border);
   border-radius: 9px;
-  background: var(--surface-2);
+  background-color: var(--surface-2);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c8594' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+  background-size: 10px;
   font-size: 11px;
   font-weight: 600;
-  padding: 0 5px;
+  padding: 0 18px 0 7px;
+  outline: 0;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.todo-status-select:focus {
+  border-color: var(--accent);
+}
+
+.todo-status-select option {
+  background: var(--surface-solid);
+  color: var(--text);
 }
 
 .todo-input {
@@ -525,15 +543,33 @@ watch(
 }
 
 .todo-status {
-  width: 68px;
+  width: 74px;
   height: 25px;
   flex: none;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--surface-2);
+  background-color: var(--surface-2);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237c8594' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 5px center;
+  background-size: 9px;
   font-size: 11px;
   font-weight: 600;
-  padding: 0 4px;
+  padding: 0 16px 0 6px;
+  outline: 0;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.todo-status:focus {
+  border-color: var(--accent);
+}
+
+.todo-status option {
+  background: var(--surface-solid);
+  color: var(--text);
 }
 
 .todo-delete {
